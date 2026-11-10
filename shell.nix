@@ -1,0 +1,214 @@
+{ pkgs ? import <nixpkgs> { } }:
+
+let
+  # TCP port of the git daemon (listens on 127.0.0.1 only).
+  gitDaemonPort = 9418;
+
+  # Tools that are visible inside the sandbox (its PATH contains only these).
+  sandboxTools = with pkgs; [
+    bash
+    coreutils
+    findutils
+    gnugrep
+    gnused
+    gawk
+    git
+    ripgrep
+    curl
+    which
+    opencode
+    opencode-desktop
+  ];
+
+  sandboxPath = pkgs.lib.makeBinPath sandboxTools;
+
+  # Tools for the git daemon and for the server-side hooks that run inside it.
+  daemonPath = pkgs.lib.makeBinPath (with pkgs; [ git bash coreutils gnugrep gnused gawk ]);
+
+  # Environment variables passed through from the host if they are set.
+  passthroughVars = [
+    "TERM"
+    "COLORTERM"
+    "LANG"
+    "LC_ALL"
+    "ANTHROPIC_API_KEY"
+    "OPENAI_API_KEY"
+    "OPENROUTER_API_KEY"
+    "GEMINI_API_KEY"
+    "GOOGLE_API_KEY"
+    "GROQ_API_KEY"
+    "OPENCODE_CONFIG"
+    "http_proxy"
+    "https_proxy"
+    "HTTP_PROXY"
+    "HTTPS_PROXY"
+    "NO_PROXY"
+  ];
+
+  sandbox = pkgs.writeShellApplication {
+    name = "sandbox";
+    text = ''
+      # Usage: sandbox            interactive sandboxed bash
+      #        sandbox CMD ARGS   run CMD inside the sandbox, e.g. `sandbox opencode`
+      #
+      # Everything the sandbox can write lives in ./.sandbox, which has mode 000 on
+      # the host so that it cannot be entered by accident:
+      #   .sandbox/projects             bound writable at its host path; one directory
+      #                                 per project (clones from `gitd`), no listing needed
+      #   .sandbox/.local/share/opencode, .sandbox/.local/state/opencode,
+      #   .sandbox/.cache/opencode      bound writable under $HOME
+      # The project directory itself (shell.nix, .envrc, .gitrepos, ...) is not
+      # visible inside the sandbox. ~/.config/opencode is bound read-only.
+      #
+      # Inside the sandbox, clone from the daemon (started with `gitd` on the host):
+      #   git clone git://127.0.0.1:${toString gitDaemonPort}/<repo>.git <name>
+      #
+      # To inspect the contents on the host, run `chmod 700 .sandbox`, do the work,
+      # and start `sandbox` again: it locks the directory again.
+
+      project_dir="${toString ./.}"
+      sandbox_dir="$project_dir/.sandbox"
+
+      # Create what is needed (this needs the directory to be accessible for a
+      # moment), then lock it so that it cannot be entered by accident.
+      ${pkgs.coreutils}/bin/mkdir -p "$sandbox_dir"
+      ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
+      ${pkgs.coreutils}/bin/mkdir -p \
+        "$sandbox_dir/projects" \
+        "$sandbox_dir/.local/share/opencode" \
+        "$sandbox_dir/.local/state/opencode" \
+        "$sandbox_dir/.cache/opencode"
+      ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
+
+      args=(
+        --unshare-all
+        --share-net            # opencode needs network access for LLM APIs
+        --die-with-parent
+
+        # Minimal filesystem
+        --proc /proc
+        --dev /dev
+        --tmpfs /tmp
+        --tmpfs "$HOME"
+        --ro-bind /nix /nix
+
+        # Basic /bin/sh and /usr/bin/env for scripts
+        --dir /bin
+        --dir /usr/bin
+        --symlink ${pkgs.bash}/bin/sh /bin/sh
+        --symlink ${pkgs.coreutils}/bin/env /usr/bin/env
+
+        # Name resolution, users and TLS
+        --ro-bind-try /etc/resolv.conf /etc/resolv.conf
+        --ro-bind-try /etc/hosts /etc/hosts
+        --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
+        --ro-bind-try /etc/passwd /etc/passwd
+        --ro-bind-try /etc/group /etc/group
+        --ro-bind-try /etc/ssl /etc/ssl
+        --ro-bind-try /etc/static/ssl /etc/static/ssl
+
+        # Git identity and opencode config (read-only)
+        --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig"
+        --ro-bind-try "$HOME/.config/git" "$HOME/.config/git"
+        --ro-bind-try "$HOME/.config/opencode" "$HOME/.config/opencode"
+      )
+
+      # A new session stops the sandbox from injecting keystrokes into the host
+      # terminal (TIOCSTI), but it also removes Ctrl-C and job control from an
+      # interactive shell. Only use it when the kernel still allows TIOCSTI.
+      tiocsti="$(${pkgs.coreutils}/bin/cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null || echo 1)"
+      if [ "$tiocsti" != 0 ]; then
+        args+=(--new-session)
+      fi
+
+      # A tmpfs hides the mode-000 .sandbox directory, so that the sandbox can walk
+      # the path. Its mode is 0500 (read and search for the owner only), so nothing
+      # can be added to the tmpfs itself: all writable locations are the binds
+      # below. The sources are resolved by bwrap itself while it sets up the
+      # sandbox, so the host-side permissions of .sandbox do not get in the way.
+      args+=(
+        --perms 0500 --tmpfs "$sandbox_dir"
+        --bind "$sandbox_dir/projects" "$sandbox_dir/projects"
+        --bind "$sandbox_dir/.local/share/opencode" "$HOME/.local/share/opencode"
+        --bind "$sandbox_dir/.local/state/opencode" "$HOME/.local/state/opencode"
+        --bind "$sandbox_dir/.cache/opencode" "$HOME/.cache/opencode"
+        --chdir "$sandbox_dir/projects"
+      )
+
+      # Clean environment, then add back an allowlist
+      args+=(
+        --clearenv
+        --setenv HOME "$HOME"
+        --setenv USER "''${USER:-user}"
+        --setenv PATH "${sandboxPath}"
+        --setenv PS1 '(sandbox) \w > '
+        --setenv SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+        --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+      )
+      for v in ${pkgs.lib.concatStringsSep " " passthroughVars}; do
+        if [ -n "''${!v:-}" ]; then
+          args+=(--setenv "$v" "''${!v}")
+        fi
+      done
+
+      if [ "$#" -eq 0 ]; then
+        set -- ${pkgs.bash}/bin/bash
+      fi
+
+      exec ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "$@"
+    '';
+  };
+
+  # Serves ./.gitrepos over git:// on 127.0.0.1, inside its own bwrap sandbox that
+  # can only write to ./.gitrepos. The sandbox shares the host network (the client
+  # needs to reach the port), so the daemon has no authentication: any local
+  # process can read and push. Pushes run the repositories' server-side hooks
+  # inside this sandbox, with only the tools in `daemonPath`.
+  gitd = pkgs.writeShellApplication {
+    name = "gitd";
+    text = ''
+      project_dir="${toString ./.}"
+      gitrepos_dir="$project_dir/.gitrepos"
+      ${pkgs.coreutils}/bin/mkdir -p "$gitrepos_dir"
+
+      exec ${pkgs.bubblewrap}/bin/bwrap \
+        --unshare-all \
+        --share-net \
+        --die-with-parent \
+        --new-session \
+        --proc /proc \
+        --dev /dev \
+        --tmpfs /tmp \
+        --ro-bind /nix /nix \
+        --dir /bin \
+        --dir /usr/bin \
+        --symlink ${pkgs.bash}/bin/sh /bin/sh \
+        --symlink ${pkgs.coreutils}/bin/env /usr/bin/env \
+        --ro-bind-try /etc/passwd /etc/passwd \
+        --ro-bind-try /etc/group /etc/group \
+        --bind "$gitrepos_dir" "$gitrepos_dir" \
+        --clearenv \
+        --setenv HOME /tmp \
+        --setenv PATH "${daemonPath}" \
+        --setenv GIT_CONFIG_NOSYSTEM 1 \
+        ${pkgs.git}/bin/git -c receive.fsckObjects=true daemon \
+          --base-path="$gitrepos_dir" \
+          --export-all \
+          --enable=receive-pack \
+          --listen=127.0.0.1 \
+          --port=${toString gitDaemonPort} \
+          --reuseaddr \
+          "$gitrepos_dir"
+    '';
+  };
+in
+pkgs.mkShell {
+  name = "opencode-sandbox";
+
+  packages = [ sandbox gitd ];
+
+  shellHook = ''
+    echo "Run 'gitd' (in its own terminal) to serve .gitrepos on git://127.0.0.1:${toString gitDaemonPort}/"
+    echo "Run 'sandbox' for a sandboxed bash, or 'sandbox opencode' to start opencode in it."
+  '';
+}
