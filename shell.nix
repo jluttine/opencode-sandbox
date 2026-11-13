@@ -18,9 +18,16 @@ let
     which
     opencode
     opencode-desktop
+    # emacs-pgtk is the Wayland-native Emacs
+    emacs-pgtk
   ];
 
   sandboxPath = pkgs.lib.makeBinPath sandboxTools;
+
+  # Fonts for GUI programs, so that the host's /etc/fonts is not needed.
+  fontsConf = pkgs.makeFontsConf {
+    fontDirectories = [ pkgs.dejavu_fonts pkgs.liberation_ttf ];
+  };
 
   # Tools for the git daemon and for the server-side hooks that run inside it.
   daemonPath = pkgs.lib.makeBinPath (with pkgs; [ git bash coreutils gnugrep gnused gawk ]);
@@ -50,6 +57,7 @@ let
     text = ''
       # Usage: sandbox            interactive sandboxed bash
       #        sandbox CMD ARGS   run CMD inside the sandbox, e.g. `sandbox opencode`
+      #                           or `sandbox emacs`
       #
       # Everything the sandbox can write lives in ./.sandbox, which has mode 000 on
       # the host so that it cannot be entered by accident:
@@ -65,6 +73,11 @@ let
       #
       # To inspect the contents on the host, run `chmod 700 .sandbox`, do the work,
       # and start `sandbox` again: it locks the directory again.
+      #
+      # GUI programs work through Wayland only (no X11: X11 clients can read the
+      # keystrokes and screen of every other window and type into host windows,
+      # which would defeat the sandbox). Display and GPU access are added only when
+      # a Wayland socket exists on the host, so headless sessions do not get them.
 
       project_dir="${toString ./.}"
       sandbox_dir="$project_dir/.sandbox"
@@ -151,6 +164,34 @@ let
         fi
       done
 
+      # GUI support (after --clearenv, so that the variables survive). Wayland
+      # clients are handled separately by the compositor, so the sandbox only gets
+      # its own windows.
+      runtime_dir="''${XDG_RUNTIME_DIR:-}"
+      if [ -n "$runtime_dir" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
+          && [ -S "$runtime_dir/$WAYLAND_DISPLAY" ]; then
+        args+=(
+          --perms 0700 --tmpfs "$runtime_dir"
+          --bind "$runtime_dir/$WAYLAND_DISPLAY" "$runtime_dir/$WAYLAND_DISPLAY"
+          --setenv XDG_RUNTIME_DIR "$runtime_dir"
+          --setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY"
+
+          # GPU access (needed by Electron/WebKit and for fast rendering)
+          --dev-bind-try /dev/dri /dev/dri
+          --ro-bind-try /sys/dev/char /sys/dev/char
+          --ro-bind-try /sys/devices /sys/devices
+          --ro-bind-try /run/opengl-driver /run/opengl-driver
+
+          # Fonts, and no dconf / accessibility D-Bus inside the sandbox
+          --setenv FONTCONFIG_FILE ${fontsConf}
+          --setenv GSETTINGS_BACKEND memory
+          --setenv NO_AT_BRIDGE 1
+          --setenv NIXOS_OZONE_WL 1
+          # Electron picks Wayland when it sees this
+          --setenv XDG_SESSION_TYPE wayland
+        )
+      fi
+
       if [ "$#" -eq 0 ]; then
         set -- ${pkgs.bash}/bin/bash
       fi
@@ -209,6 +250,6 @@ pkgs.mkShell {
 
   shellHook = ''
     echo "Run 'gitd' (in its own terminal) to serve .gitrepos on git://127.0.0.1:${toString gitDaemonPort}/"
-    echo "Run 'sandbox' for a sandboxed bash, or 'sandbox opencode' to start opencode in it."
+    echo "Run 'sandbox' for a sandboxed bash, or 'sandbox opencode' / 'sandbox emacs' to start a program in it."
   '';
 }
