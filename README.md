@@ -1,0 +1,198 @@
+# Sandboxed opencode
+
+A Nix shell that runs [opencode](https://opencode.ai) (and other programs, including
+GUI ones) inside a [bubblewrap](https://github.com/containers/bubblewrap) sandbox.
+The sandbox can only see and write a small set of directories, and git traffic between
+it and your real repositories goes through a local git daemon.
+
+> Status: written without being run on a real system. Expect to fix small things on
+> the first runs, and read the limitations below before relying on it.
+
+## Directory layout
+
+Everything is relative to the directory that contains `shell.nix` (the *project
+directory*):
+
+```
+shell.nix
+.envrc                      optional, e.g. `use nix` for direnv
+.gitrepos/                  bare repositories served by `gitd` (host only)
+.sandbox/                   mode 000 on the host; everything the sandbox can write
+  projects/                 one directory per project, cloned from `gitd`
+  .local/share/opencode/    opencode state, bound under $HOME in the sandbox
+  .local/state/opencode/
+  .cache/opencode/
+```
+
+## What the sandbox sees
+
+| Path | Access in the sandbox |
+| --- | --- |
+| `.sandbox/projects` | read/write, at the same path as on the host |
+| `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
+| `~/.config/opencode`, `~/.gitconfig`, `~/.config/git` | read-only |
+| `/nix`, a few `/etc` files (DNS, TLS, users) | read-only |
+| project directory (`shell.nix`, `.envrc`, `.gitrepos`, ...) | not visible |
+| the rest of `$HOME` | not visible (empty tmpfs) |
+
+Other properties:
+
+- All namespaces are unshared except the network, which opencode needs for LLM APIs.
+- The environment is cleared. Only a short allowlist is passed through (terminal
+  variables, locale, proxy variables and common API keys such as `ANTHROPIC_API_KEY`).
+  Edit `passthroughVars` in `shell.nix` to change it.
+- `.sandbox` is mounted as a read/search-only tmpfs (`0500`) so nothing can be created
+  in it directly. Only the bind mounts above are writable.
+- On the host, `.sandbox` is set to mode `000` every time `sandbox` starts, so you
+  cannot wander into it by accident.
+
+## Usage
+
+Enter the shell (or let direnv do it):
+
+```sh
+nix-shell
+```
+
+It provides two commands:
+
+- `gitd` serves `.gitrepos` over `git://127.0.0.1:9418/`. Run it in its own terminal.
+- `sandbox` starts a sandboxed bash. `sandbox CMD ARGS...` runs a command in the sandbox,
+  for example `sandbox opencode`, `sandbox emacs` or `sandbox opencode-desktop`.
+
+### First-time setup of a repository
+
+On the host, create an empty bare repository and push your existing clone to it:
+
+```sh
+git init --bare .gitrepos/myproject.git
+
+cd /path/to/your/clone
+git remote add agent /path/to/project_dir/.gitrepos/myproject.git   # a plain path works on the host
+git push agent --all
+git push agent --tags
+```
+
+The daemon does not create repositories on push, so the bare repository has to exist
+first. It has to be bare, because pushes to a checked-out branch are refused.
+
+### Working in the sandbox
+
+```sh
+sandbox
+git clone git://127.0.0.1:9418/myproject.git myproject   # ends up in .sandbox/projects/myproject
+cd myproject
+opencode
+```
+
+The sandbox starts in `.sandbox/projects`. Commit and push as usual: the agent's pushes
+reach the daemon, not your real clone.
+
+### Getting the work back
+
+From your own clone on the host:
+
+```sh
+git fetch agent
+git log agent/some-branch
+git merge agent/some-branch     # or cherry-pick, after reviewing
+```
+
+Fetching does not run hooks and is the safe direction.
+
+### Looking inside `.sandbox` from the host
+
+```sh
+chmod 700 .sandbox
+# ... look around ...
+```
+
+The next `sandbox` start sets it back to `000`. Avoid running `git` or editor
+integrations such as magit inside the agent's clones, because their `.git/hooks` and
+`.git/config` can contain commands the agent wrote that run unsandboxed on the host.
+Fetch from the daemon's repositories instead.
+
+## Restricting what the agent may push
+
+`gitd` has no authentication: any local process can read from it and push to it. To keep
+the agent away from `main`, add an `update` hook to each bare repository, from the host,
+because the agent cannot write to `.gitrepos`:
+
+```sh
+#!/bin/sh
+# .gitrepos/myproject.git/hooks/update   (chmod +x)
+refname="$1"
+
+# Local pushes from the host do not go through the daemon, so REMOTE_ADDR is unset
+[ -z "$REMOTE_ADDR" ] && exit 0
+
+case "$refname" in
+  refs/heads/agent/*) exit 0 ;;
+esac
+
+echo "push rejected: the agent may only write refs/heads/agent/*" >&2
+exit 1
+```
+
+Test it once by pushing `main` over `git://` (rejected) and by path from the host
+(accepted). To also forbid force-pushes and deletions, set `receive.denyNonFastForwards`
+and `receive.denyDeletes` to `true` in the repository's config.
+
+Pushes over the daemon run the repository's server-side hooks inside the daemon's own
+sandbox, which can only write to `.gitrepos`. Pushes by path from the host run them
+unsandboxed, as you.
+
+## GUI programs
+
+GUI programs such as Emacs and opencode-desktop work through Wayland. When a Wayland
+socket exists on the host, the sandbox also gets that socket, the GPU devices
+(`/dev/dri`, `/sys`, `/run/opengl-driver`), generated font configuration, and
+`XDG_SESSION_TYPE=wayland` so that Electron picks Wayland. Without a Wayland session
+(SSH, headless) none of this is added.
+
+- X11 is intentionally not supported: X11 clients can read the keystrokes and screen of
+  every other window and type into host windows, which would defeat the sandbox.
+- Programs must be Wayland-native. Emacs is installed as `emacs-pgtk` for that reason.
+- There is no D-Bus, audio or desktop portal. Chromium-based programs print D-Bus
+  warnings, which can be ignored.
+- Your host configuration is not available. For Emacs that means no `~/.emacs.d`;
+  bind it read-only in `shell.nix` if you want it, and keep anything it writes under
+  `.sandbox`.
+- On non-NixOS systems, `/run/opengl-driver` does not exist. You will need something
+  like nixGL to get GPU acceleration.
+
+## Limitations
+
+- **bubblewrap is not a virtual machine.** It shares the host kernel, so a kernel bug is
+  an escape.
+- **The network is open and API keys are in the environment.** A misbehaving agent can
+  send project files and the keys anywhere. Restricting the network would need a
+  separate network namespace plus a filtering proxy, which this setup does not have.
+- **Host tools are not sandboxed.** Anything you run on the host that reads files the agent
+  wrote (builds, tests, `.envrc` in cloned projects, `.dir-locals.el`, Makefiles) executes
+  agent-written code with your rights. Review diffs before running such things outside
+  the sandbox.
+- **`--new-session`** is used only when `dev.tty.legacy_tiocsti` is not `0` (older kernels).
+  It prevents the sandbox from injecting keystrokes into your terminal, but it also
+  disables Ctrl-C and job control. On current kernels the sysctl is `0` and it is skipped.
+- **Repository maintenance.** Normal use of the daemon and host git on the same bare
+  repository is safe because git uses lock files, but avoid `git gc --prune=now` or
+  `git repack -ad` while a push may be running.
+- **`chmod 000` only guards against accidents.** You own `.sandbox`, so you can always
+  `chmod` it back.
+
+## Troubleshooting
+
+- **`bwrap: Can't find source path ...`**: a bind source is missing. Run
+  `chmod 700 .sandbox` and check that the directories listed above exist.
+- **A permission error about the mount points inside `.sandbox`**: bwrap needs to create
+  mount points inside the `0500` tmpfs while setting up. If your bwrap version cannot,
+  mount the tmpfs with default permissions first and tighten it afterwards.
+- **`attribute 'opencode' / 'emacs-pgtk' missing`**: your nixpkgs is too old or lacks
+  the package. `opencode-desktop` is optional and silently skipped when absent.
+- **`Missing X server or $DISPLAY`** (Electron): the Wayland environment was not set up.
+  Check inside the sandbox with `echo $WAYLAND_DISPLAY $XDG_SESSION_TYPE` and
+  `ls $XDG_RUNTIME_DIR`. As a stopgap, pass `--ozone-platform=wayland` to the program.
+- **`Connection refused` from git**: `gitd` is not running.
+- **`repository not found`**: the path after the port must match a directory in
+  `.gitrepos`, for example `.gitrepos/myproject.git`.
