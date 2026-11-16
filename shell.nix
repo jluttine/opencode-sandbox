@@ -127,6 +127,10 @@ let
         # Git identity (read-only)
         --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig"
         --ro-bind-try "$HOME/.config/git" "$HOME/.config/git"
+
+        # Emacs and Doom configuration (read-only)
+        --ro-bind-try "$HOME/.emacs.d" "$HOME/.emacs.d"
+        --ro-bind-try "$HOME/.doom.d" "$HOME/.doom.d"
       )
 
       # A new session stops the sandbox from injecting keystrokes into the host
