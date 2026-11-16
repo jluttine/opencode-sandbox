@@ -29,7 +29,11 @@ let
 
   # Fonts for GUI programs, so that the host's /etc/fonts is not needed.
   fontsConf = pkgs.makeFontsConf {
-    fontDirectories = [ pkgs.dejavu_fonts pkgs.liberation_ttf ];
+    fontDirectories = [
+      pkgs.dejavu_fonts
+      pkgs.liberation_ttf
+      pkgs.nerd-fonts.jetbrains-mono
+    ];
   };
 
   # gpg-agent looks for pinentry in its libexec directory, not in PATH.
