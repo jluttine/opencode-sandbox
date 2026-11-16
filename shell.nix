@@ -15,6 +15,7 @@ let
     git
     ripgrep
     curl
+    less
     which
     opencode
     opencode-desktop
@@ -159,6 +160,9 @@ let
         --setenv PS1 '(sandbox) \w > '
         --setenv SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
         --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+        # less and other curses programs need the terminfo database, which
+        # lives in the Nix store instead of the sandbox's /etc or /usr/share.
+        --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
       )
       for v in ${pkgs.lib.concatStringsSep " " passthroughVars}; do
         if [ -n "''${!v:-}" ]; then
