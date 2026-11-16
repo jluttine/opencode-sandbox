@@ -20,6 +20,7 @@ shell.nix
 .sandbox/                   mode 000 on the host; everything the sandbox can write
   projects/                 one directory per project, cloned from `gitd`;
                             appears as the project directory inside the sandbox
+  .gnupg/                   sandbox-only GnuPG home, bound at ~/.gnupg
   .config/opencode/         opencode config, bound under $HOME in the sandbox
   .local/share/opencode/    opencode state, bound under $HOME in the sandbox
   .local/state/opencode/
@@ -32,7 +33,9 @@ shell.nix
 | --- | --- |
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
+| `~/.gnupg` | read/write, backed by `.sandbox/.gnupg` (sandbox keys only) |
 | `~/.gitconfig`, `~/.config/git` | read-only |
+| `~/.emacs.d`, `~/.doom.d` | read-only |
 | `/nix`, a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
 | the rest of `$HOME` | not visible (empty tmpfs) |
@@ -96,6 +99,25 @@ opencode
 The sandbox starts in the project directory, which inside the sandbox is
 `.sandbox/projects`. Commit and push as usual: the agent's pushes reach the daemon, not
 your real clone.
+
+### Commit signing in the sandbox
+
+The sandbox has its own GnuPG home at `.sandbox/.gnupg` (mounted as `~/.gnupg`), so it
+never sees the host's secret keys. Create a separate signing key inside the sandbox,
+using the same email as `git config user.email` so that the read-only host
+`~/.gitconfig` finds it:
+
+```sh
+sandbox gpg --quick-generate-key \
+  "$(git config user.name) <$(git config user.email)>" ed25519 sign 0
+```
+
+Use a passphrase, or leave it empty for non-interactive signing. The public key can be
+exported from the sandbox and imported on the host (or added to GitHub) with:
+
+```sh
+sandbox gpg --armor --export > /path/to/project/sandbox-signing-key.asc
+```
 
 ### Getting the work back
 

@@ -13,6 +13,8 @@ let
     gnused
     gawk
     git
+    gnupg
+    pinentry-curses
     ripgrep
     curl
     less
@@ -29,6 +31,13 @@ let
   fontsConf = pkgs.makeFontsConf {
     fontDirectories = [ pkgs.dejavu_fonts pkgs.liberation_ttf ];
   };
+
+  # gpg-agent looks for pinentry in its libexec directory, not in PATH.
+  # A system-wide config points it at the pinentry from the sandbox's PATH;
+  # a user config in ~/.gnupg can still override this.
+  gpgAgentConf = pkgs.writeText "gpg-agent.conf" ''
+    pinentry-program ${pkgs.pinentry-curses}/bin/pinentry
+  '';
 
   # Tools for the git daemon and for the server-side hooks that run inside it.
   daemonPath = pkgs.lib.makeBinPath (with pkgs; [ git bash coreutils gnugrep gnused gawk ]);
@@ -91,10 +100,12 @@ let
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
       ${pkgs.coreutils}/bin/mkdir -p \
         "$sandbox_dir/projects" \
+        "$sandbox_dir/.gnupg" \
         "$sandbox_dir/.config/opencode" \
         "$sandbox_dir/.local/share/opencode" \
         "$sandbox_dir/.local/state/opencode" \
         "$sandbox_dir/.cache/opencode"
+      ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
       args=(
@@ -124,6 +135,9 @@ let
         --ro-bind-try /etc/ssl /etc/ssl
         --ro-bind-try /etc/static/ssl /etc/static/ssl
 
+        # GnuPG pinentry default (read-only; ~/.gnupg/gpg-agent.conf overrides)
+        --ro-bind ${gpgAgentConf} /etc/gnupg/gpg-agent.conf
+
         # Git identity (read-only)
         --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig"
         --ro-bind-try "$HOME/.config/git" "$HOME/.config/git"
@@ -141,6 +155,14 @@ let
         args+=(--new-session)
       fi
 
+      # Pinentry must be able to open the sandbox's terminal even though
+      # --new-session detaches the controlling terminal. Bind only this
+      # session's pty, not all of /dev/pts.
+      gpg_tty="$(${pkgs.coreutils}/bin/tty 2>/dev/null || true)"
+      if [ -n "$gpg_tty" ] && [ -c "$gpg_tty" ]; then
+        args+=(--dev-bind "$gpg_tty" /dev/tty)
+      fi
+
       # The only writable locations are these binds. .sandbox itself is not visible
       # inside the sandbox: its subdirectories are mounted at their final places, and
       # the project directory is replaced by .sandbox/projects. The sources are
@@ -148,6 +170,7 @@ let
       # 000 of .sandbox does not get in the way.
       args+=(
         --bind "$sandbox_dir/projects" "$project_dir"
+        --bind "$sandbox_dir/.gnupg" "$HOME/.gnupg"
         --bind "$sandbox_dir/.config/opencode" "$HOME/.config/opencode"
         --bind "$sandbox_dir/.local/share/opencode" "$HOME/.local/share/opencode"
         --bind "$sandbox_dir/.local/state/opencode" "$HOME/.local/state/opencode"
@@ -167,12 +190,20 @@ let
         # less and other curses programs need the terminfo database, which
         # lives in the Nix store instead of the sandbox's /etc or /usr/share.
         --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
+        # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
+        # sees the host's secret keys. Pinentry can use the sandbox terminal.
+        --setenv GNUPGHOME "$HOME/.gnupg"
       )
       for v in ${pkgs.lib.concatStringsSep " " passthroughVars}; do
         if [ -n "''${!v:-}" ]; then
           args+=(--setenv "$v" "''${!v}")
         fi
       done
+
+      # The sandbox's /dev/tty is bound to this session's pty above.
+      if [ -n "$gpg_tty" ]; then
+        args+=(--setenv GPG_TTY /dev/tty)
+      fi
 
       # GUI support (after --clearenv, so that the variables survive). Wayland
       # clients are handled separately by the compositor, so the sandbox only gets
