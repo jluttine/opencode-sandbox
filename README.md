@@ -182,7 +182,12 @@ socket exists on the host, the sandbox also gets that socket, the GPU devices
 (SSH, headless) none of this is added.
 
 - X11 is intentionally not supported: X11 clients can read the keystrokes and screen of
-  every other window and type into host windows, which would defeat the sandbox.
+  every other window and type into host windows, which would defeat the sandbox. This is
+  not a hard guarantee, though: the sandbox shares the host network namespace, and as
+  far as I know the X server's abstract Unix socket lives in it, so a program that sets
+  `DISPLAY` itself may still connect if your X server accepts local connections without
+  a cookie (Xwayland often does by default). Closing that gap would require a separate
+  network namespace.
 - Programs must be Wayland-native. Emacs is installed as `emacs-pgtk` for that reason.
 - There is no D-Bus, audio or desktop portal. Chromium-based programs print D-Bus
   warnings, which can be ignored.
@@ -191,6 +196,48 @@ socket exists on the host, the sandbox also gets that socket, the GPU devices
   `.sandbox`.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need something
   like nixGL to get GPU acceleration.
+
+## Web servers in the sandbox
+
+The sandbox shares the host network namespace, so a server started inside it (Django,
+for example) listens on the real `127.0.0.1` and you can open it with Firefox on the
+host. The server itself cannot escape the sandbox. The risk is the code it sends to the
+browser on the host, which may have been written by a misbehaving or prompt-injected
+agent. That JavaScript is ordinary web content, limited by the same-origin policy and
+Firefox's own process sandbox. What it can try, from most to least realistic:
+
+- **Attacks on other local and LAN services.** A page can make Firefox send requests to
+  `127.0.0.1:<other port>` and to private addresses such as your router. Cross-origin
+  responses cannot be read, but simple requests such as form POSTs still go out, and
+  unauthenticated admin interfaces can be triggered (dev servers, Docker's TCP API,
+  Syncthing, printers, router pages). With DNS rebinding a page can sometimes read the
+  responses as well.
+- **Cookie sharing between ports.** Cookies are not isolated by port, so a page on
+  `localhost:8000` can read cookies set by another local app on `localhost:3000` (such
+  as your own Django session cookies) and can set cookies that app will then see.
+- **Phishing and downloads.** Fake login forms, or a downloaded file that you then open.
+- **Permission prompts.** `localhost` is a secure context, so a page can ask for camera,
+  microphone, location, notifications or clipboard access, and register service workers.
+  A permission, once granted, is stored for that origin.
+- **External protocol handlers** such as `ssh://` or `vscode://`. Firefox asks first.
+- **Browser exploits**, which need a vulnerability in your Firefox version and a
+  separate sandbox escape. Keep Firefox updated.
+- **Resource abuse and probing**: cryptomining, hanging tabs, timing scans of localhost
+  and LAN ports, and local IP leaks through WebRTC.
+
+To reduce the risk:
+
+- Use a **separate Firefox profile** with no logins, saved passwords or extensions, only
+  for sandbox projects. It also keeps its cookies apart from your other localhost apps.
+- Bind servers to `127.0.0.1`, never `0.0.0.0`, and use an unusual port.
+- Deny every permission prompt from that profile and do not open downloaded files.
+- Strongest option: run Firefox inside the sandbox too (add `firefox` to `sandboxTools`
+  and start `sandbox firefox`), so that the browser executing the page is also
+  confined. Keep its profile under `.sandbox`. This has not been tried.
+
+The shared network works in both directions: any local process can reach a server in the
+sandbox, and the sandbox can reach every service on the host's loopback, including
+`gitd`, which has no authentication.
 
 ## Limitations
 
