@@ -61,12 +61,14 @@ let
       #
       # Everything the sandbox can write lives in ./.sandbox, which has mode 000 on
       # the host so that it cannot be entered by accident:
-      #   .sandbox/projects             bound writable at its host path; one directory
+      #   .sandbox/projects             bound writable at the project directory itself
+      #                                 (the directory of this shell.nix); one directory
       #                                 per project (clones from `gitd`), no listing needed
+      #   .sandbox/.config/opencode,
       #   .sandbox/.local/share/opencode, .sandbox/.local/state/opencode,
       #   .sandbox/.cache/opencode      bound writable under $HOME
-      # The project directory itself (shell.nix, .envrc, .gitrepos, ...) is not
-      # visible inside the sandbox. ~/.config/opencode is bound read-only.
+      # So inside the sandbox the project directory contains only what is in
+      # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
       #
       # Inside the sandbox, clone from the daemon (started with `gitd` on the host):
       #   git clone git://127.0.0.1:${toString gitDaemonPort}/<repo>.git <name>
@@ -88,6 +90,7 @@ let
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
       ${pkgs.coreutils}/bin/mkdir -p \
         "$sandbox_dir/projects" \
+        "$sandbox_dir/.config/opencode" \
         "$sandbox_dir/.local/share/opencode" \
         "$sandbox_dir/.local/state/opencode" \
         "$sandbox_dir/.cache/opencode"
@@ -120,10 +123,9 @@ let
         --ro-bind-try /etc/ssl /etc/ssl
         --ro-bind-try /etc/static/ssl /etc/static/ssl
 
-        # Git identity and opencode config (read-only)
+        # Git identity (read-only)
         --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig"
         --ro-bind-try "$HOME/.config/git" "$HOME/.config/git"
-        --ro-bind-try "$HOME/.config/opencode" "$HOME/.config/opencode"
       )
 
       # A new session stops the sandbox from injecting keystrokes into the host
@@ -134,18 +136,18 @@ let
         args+=(--new-session)
       fi
 
-      # A tmpfs hides the mode-000 .sandbox directory, so that the sandbox can walk
-      # the path. Its mode is 0500 (read and search for the owner only), so nothing
-      # can be added to the tmpfs itself: all writable locations are the binds
-      # below. The sources are resolved by bwrap itself while it sets up the
-      # sandbox, so the host-side permissions of .sandbox do not get in the way.
+      # The only writable locations are these binds. .sandbox itself is not visible
+      # inside the sandbox: its subdirectories are mounted at their final places, and
+      # the project directory is replaced by .sandbox/projects. The sources are
+      # resolved by bwrap itself while it sets up the sandbox, so the host-side mode
+      # 000 of .sandbox does not get in the way.
       args+=(
-        --perms 0500 --tmpfs "$sandbox_dir"
-        --bind "$sandbox_dir/projects" "$sandbox_dir/projects"
+        --bind "$sandbox_dir/projects" "$project_dir"
+        --bind "$sandbox_dir/.config/opencode" "$HOME/.config/opencode"
         --bind "$sandbox_dir/.local/share/opencode" "$HOME/.local/share/opencode"
         --bind "$sandbox_dir/.local/state/opencode" "$HOME/.local/state/opencode"
         --bind "$sandbox_dir/.cache/opencode" "$HOME/.cache/opencode"
-        --chdir "$sandbox_dir/projects"
+        --chdir "$project_dir"
       )
 
       # Clean environment, then add back an allowlist

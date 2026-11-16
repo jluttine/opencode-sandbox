@@ -18,7 +18,9 @@ shell.nix
 .envrc                      optional, e.g. `use nix` for direnv
 .gitrepos/                  bare repositories served by `gitd` (host only)
 .sandbox/                   mode 000 on the host; everything the sandbox can write
-  projects/                 one directory per project, cloned from `gitd`
+  projects/                 one directory per project, cloned from `gitd`;
+                            appears as the project directory inside the sandbox
+  .config/opencode/         opencode config, bound under $HOME in the sandbox
   .local/share/opencode/    opencode state, bound under $HOME in the sandbox
   .local/state/opencode/
   .cache/opencode/
@@ -28,11 +30,11 @@ shell.nix
 
 | Path | Access in the sandbox |
 | --- | --- |
-| `.sandbox/projects` | read/write, at the same path as on the host |
-| `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
-| `~/.config/opencode`, `~/.gitconfig`, `~/.config/git` | read-only |
+| the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
+| `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
+| `~/.gitconfig`, `~/.config/git` | read-only |
 | `/nix`, a few `/etc` files (DNS, TLS, users) | read-only |
-| project directory (`shell.nix`, `.envrc`, `.gitrepos`, ...) | not visible |
+| `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
 | the rest of `$HOME` | not visible (empty tmpfs) |
 
 Other properties:
@@ -41,10 +43,16 @@ Other properties:
 - The environment is cleared. Only a short allowlist is passed through (terminal
   variables, locale, proxy variables and common API keys such as `ANTHROPIC_API_KEY`).
   Edit `passthroughVars` in `shell.nix` to change it.
-- `.sandbox` is mounted as a read/search-only tmpfs (`0500`) so nothing can be created
-  in it directly. Only the bind mounts above are writable.
+- The project directory path exists inside the sandbox, but it is `.sandbox/projects`
+  mounted there, so the sandbox sees the same absolute path as the host without seeing
+  anything else in it. Only the bind mounts above are writable.
 - On the host, `.sandbox` is set to mode `000` every time `sandbox` starts, so you
   cannot wander into it by accident.
+- opencode's config lives in `.sandbox/.config/opencode`, and the sandbox can modify it.
+  Your host `~/.config/opencode` is not used, so copy it in if you want it:
+  `chmod 700 .sandbox`, then copy it to `.sandbox/.config/opencode`. Since opencode
+  config can define MCP servers, plugins and commands, start opencode only inside the
+  sandbox, or it would run what the agent put there with your full rights.
 
 ## Usage
 
@@ -80,13 +88,14 @@ first. It has to be bare, because pushes to a checked-out branch are refused.
 
 ```sh
 sandbox
-git clone git://127.0.0.1:9418/myproject.git myproject   # ends up in .sandbox/projects/myproject
+git clone git://127.0.0.1:9418/myproject.git myproject   # ends up in .sandbox/projects/myproject on the host
 cd myproject
 opencode
 ```
 
-The sandbox starts in `.sandbox/projects`. Commit and push as usual: the agent's pushes
-reach the daemon, not your real clone.
+The sandbox starts in the project directory, which inside the sandbox is
+`.sandbox/projects`. Commit and push as usual: the agent's pushes reach the daemon, not
+your real clone.
 
 ### Getting the work back
 
@@ -185,9 +194,6 @@ socket exists on the host, the sandbox also gets that socket, the GPU devices
 
 - **`bwrap: Can't find source path ...`**: a bind source is missing. Run
   `chmod 700 .sandbox` and check that the directories listed above exist.
-- **A permission error about the mount points inside `.sandbox`**: bwrap needs to create
-  mount points inside the `0500` tmpfs while setting up. If your bwrap version cannot,
-  mount the tmpfs with default permissions first and tighten it afterwards.
 - **`attribute 'opencode' / 'emacs-pgtk' missing`**: your nixpkgs is too old or lacks
   the package. `opencode-desktop` is optional and silently skipped when absent.
 - **`Missing X server or $DISPLAY`** (Electron): the Wayland environment was not set up.
