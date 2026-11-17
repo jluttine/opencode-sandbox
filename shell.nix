@@ -219,6 +219,20 @@ let
         args+=(--setenv GPG_TTY /dev/tty)
       fi
 
+      # Stop the D-Bus proxy (see the GUI block below) and remove its directory
+      # when the sandbox ends.
+      proxy_pid=""
+      proxy_dir=""
+      cleanup() {
+        if [ -n "$proxy_pid" ]; then
+          kill "$proxy_pid" 2>/dev/null || true
+        fi
+        if [ -n "$proxy_dir" ]; then
+          ${pkgs.coreutils}/bin/rm -rf "$proxy_dir"
+        fi
+      }
+      trap cleanup EXIT
+
       # GUI support (after --clearenv, so that the variables survive). Wayland
       # clients are handled separately by the compositor, so the sandbox only gets
       # its own windows.
@@ -245,6 +259,38 @@ let
           # Electron picks Wayland when it sees this
           --setenv XDG_SESSION_TYPE wayland
         )
+
+        # Let GUI programs read the light/dark preference ("system" theme). The
+        # sandbox never sees the real session bus, which would be an escape (it can
+        # start processes through the desktop). Instead, xdg-dbus-proxy runs on the
+        # host and only forwards read access to the portal's Settings interface
+        # (Read, ReadAll and the SettingChanged signal). Everything else is
+        # invisible to the client. The portal's other interfaces (file chooser,
+        # screenshots, opening URLs, ...) stay unreachable as long as no rule for
+        # them is added here. The Settings interface also publishes other values
+        # such as font names and the accent colour, so the sandbox can read those too.
+        bus_addr="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime_dir/bus}"
+        proxy_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-bus.XXXXXX")"
+        ${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy "$bus_addr" "$proxy_dir/bus" --filter \
+          --see=org.freedesktop.portal.Desktop \
+          --call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.Read@/org/freedesktop/portal/desktop \
+          --call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.ReadAll@/org/freedesktop/portal/desktop \
+          --broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.SettingChanged@/org/freedesktop/portal/desktop \
+          2>"$proxy_dir/log" &
+        proxy_pid=$!
+        for _ in $(${pkgs.coreutils}/bin/seq 1 50); do
+          [ -S "$proxy_dir/bus" ] && break
+          ${pkgs.coreutils}/bin/sleep 0.1
+        done
+        if [ -S "$proxy_dir/bus" ]; then
+          args+=(
+            --bind "$proxy_dir/bus" "$runtime_dir/bus"
+            --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$runtime_dir/bus"
+          )
+        else
+          echo "sandbox: D-Bus proxy did not start, the system theme will not be available:" >&2
+          ${pkgs.coreutils}/bin/cat "$proxy_dir/log" >&2
+        fi
       fi
 
       if [ "$#" -eq 0 ]; then
