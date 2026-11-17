@@ -261,20 +261,23 @@ let
         )
 
         # Let GUI programs read the light/dark preference ("system" theme). The
-        # sandbox never sees the real session bus, which would be an escape (it can
-        # start processes through the desktop). Instead, xdg-dbus-proxy runs on the
-        # host and only forwards read access to the portal's Settings interface
-        # (Read, ReadAll and the SettingChanged signal). Everything else is
-        # invisible to the client. The portal's other interfaces (file chooser,
-        # screenshots, opening URLs, ...) stay unreachable as long as no rule for
-        # them is added here. The Settings interface also publishes other values
-        # such as font names and the accent colour, so the sandbox can read those too.
+        # sandbox never sees the real session bus, which would be an escape (it
+        # can start processes through the desktop). Instead, xdg-dbus-proxy runs
+        # on the host and only forwards read access to the portal's Settings
+        # interface (Read, ReadAll and the SettingChanged signal), plus
+        # Properties.Get, which Chromium uses to check the portal's version
+        # before reading the settings.  Everything else is invisible to the
+        # client. The portal's other interfaces (file chooser, screenshots,
+        # opening URLs, ...) stay unreachable as long as no rule for them is
+        # added here. The Settings interface also publishes other values such as
+        # font names and the accent colour, so the sandbox can read those too.
         bus_addr="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime_dir/bus}"
         proxy_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-bus.XXXXXX")"
         ${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy "$bus_addr" "$proxy_dir/bus" --filter \
           --see=org.freedesktop.portal.Desktop \
           --call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.Read@/org/freedesktop/portal/desktop \
           --call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.ReadAll@/org/freedesktop/portal/desktop \
+          --call=org.freedesktop.portal.Desktop=org.freedesktop.DBus.Properties.Get@/org/freedesktop/portal/desktop \
           --broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.SettingChanged@/org/freedesktop/portal/desktop \
           2>"$proxy_dir/log" &
         proxy_pid=$!
