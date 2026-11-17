@@ -18,6 +18,8 @@ let
     ripgrep
     curl
     less
+    man
+    procps
     which
     opencode
     opencode-desktop
@@ -26,6 +28,9 @@ let
   ];
 
   sandboxPath = pkgs.lib.makeBinPath sandboxTools;
+
+  # Man pages live in share/man of the package or in its separate man output.
+  manPath = pkgs.lib.makeSearchPath "share/man" (map (p: p.man or p) sandboxTools);
 
   # Fonts for GUI programs, so that the host's /etc/fonts is not needed.
   fontsConf = pkgs.makeFontsConf {
@@ -52,6 +57,7 @@ let
     "COLORTERM"
     "LANG"
     "LC_ALL"
+    "LOCALE_ARCHIVE"
     "ANTHROPIC_API_KEY"
     "OPENAI_API_KEY"
     "OPENROUTER_API_KEY"
@@ -196,6 +202,8 @@ let
         # less and other curses programs need the terminfo database, which
         # lives in the Nix store instead of the sandbox's /etc or /usr/share.
         --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
+        # Man pages for the tools in PATH (they live in the Nix store)
+        --setenv MANPATH "${manPath}"
         # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
         # sees the host's secret keys. Pinentry can use the sandbox terminal.
         --setenv GNUPGHOME "$HOME/.gnupg"
