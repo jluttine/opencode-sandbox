@@ -106,6 +106,7 @@ let
         "$sandbox_dir/projects" \
         "$sandbox_dir/.gnupg" \
         "$sandbox_dir/.config/opencode" \
+        "$sandbox_dir/.config/ai.opencode.desktop" \
         "$sandbox_dir/.local/share/opencode" \
         "$sandbox_dir/.local/state/opencode" \
         "$sandbox_dir/.cache/opencode"
@@ -176,6 +177,7 @@ let
         --bind "$sandbox_dir/projects" "$project_dir"
         --bind "$sandbox_dir/.gnupg" "$HOME/.gnupg"
         --bind "$sandbox_dir/.config/opencode" "$HOME/.config/opencode"
+        --bind "$sandbox_dir/.config/ai.opencode.desktop" "$HOME/.config/ai.opencode.desktop"
         --bind "$sandbox_dir/.local/share/opencode" "$HOME/.local/share/opencode"
         --bind "$sandbox_dir/.local/state/opencode" "$HOME/.local/state/opencode"
         --bind "$sandbox_dir/.cache/opencode" "$HOME/.cache/opencode"
