@@ -189,13 +189,46 @@ socket exists on the host, the sandbox also gets that socket, the GPU devices
   a cookie (Xwayland often does by default). Closing that gap would require a separate
   network namespace.
 - Programs must be Wayland-native. Emacs is installed as `emacs-pgtk` for that reason.
-- There is no D-Bus, audio or desktop portal. Chromium-based programs print D-Bus
-  warnings, which can be ignored.
+- There is no audio, and no D-Bus session bus except the filtered one described under
+  "System theme" below. Chromium-based programs print warnings about blocked D-Bus calls
+  (notifications and the like), which can be ignored.
 - Your host configuration is not available. For Emacs that means no `~/.emacs.d`;
   bind it read-only in `shell.nix` if you want it, and keep anything it writes under
   `.sandbox`.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need something
   like nixGL to get GPU acceleration.
+
+### System theme (light/dark)
+
+Wayland has no theme protocol. Programs read the preference from the XDG Desktop Portal
+(`org.freedesktop.appearance color-scheme`) over the D-Bus session bus. The real session
+bus must never be given to the sandbox, because it can be used to start processes
+through the desktop, which is an escape.
+
+Instead, when a Wayland session exists, `sandbox` starts `xdg-dbus-proxy` on the host. It
+listens on a socket in a temporary directory under `$XDG_RUNTIME_DIR`, which is bound
+into the sandbox as `$XDG_RUNTIME_DIR/bus` with `DBUS_SESSION_BUS_ADDRESS` pointing at
+it. The proxy hides every bus name except the portal and forwards only these calls:
+
+- `org.freedesktop.portal.Settings.Read` and `ReadAll`, and the `SettingChanged` signal
+  (so a change of theme is noticed while the program runs)
+- `org.freedesktop.DBus.Properties.Get` on the portal's object, which Chromium uses to
+  check the portal's version before reading the settings
+
+The portal's other interfaces (file chooser, screenshots, opening URLs, ...) stay
+unreachable unless you add rules for them in `shell.nix`. What the sandbox can learn is
+limited to values the portal publishes, such as the color scheme, accent colour and
+font names, plus read-only properties such as interface versions.
+
+Notes:
+
+- The wrapper no longer `exec`s bwrap: it stays alive to stop the proxy and delete its
+  directory when the sandbox ends. If the proxy does not start within about 5 seconds, it
+  prints the proxy's log and starts the sandbox without the theme.
+- Programs that read the theme from GSettings instead of the portal, such as GTK 3
+  programs like `emacs-pgtk`, do not follow it. `GSETTINGS_BACKEND` is `memory`.
+- This has not been tested on a real system, and the proxy rule syntax in particular
+  may need adjusting.
 
 ## Web servers in the sandbox
 
@@ -268,6 +301,14 @@ sandbox, and the sandbox can reach every service on the host's loopback, includi
 - **`Missing X server or $DISPLAY`** (Electron): the Wayland environment was not set up.
   Check inside the sandbox with `echo $WAYLAND_DISPLAY $XDG_SESSION_TYPE` and
   `ls $XDG_RUNTIME_DIR`. As a stopgap, pass `--ozone-platform=wayland` to the program.
+- **A GUI program does not follow the system theme**: check what the portal reports on
+  the host: `gdbus call --session --dest org.freedesktop.portal.Desktop --object-path
+  /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read
+  org.freedesktop.appearance color-scheme`. It should return `1` for dark and `2` for
+  light. If it does, a portal call is probably being denied by the proxy: run
+  `xdg-dbus-proxy` by hand with the same arguments plus `--log` to see which, and add a
+  `--call` rule for it in `shell.nix`. Chromium reports blocked calls as
+  `org.freedesktop.DBus.Error.AccessDenied`.
 - **`Connection refused` from git**: `gitd` is not running.
 - **`repository not found`**: the path after the port must match a directory in
   `.gitrepos`, for example `.gitrepos/myproject.git`.
