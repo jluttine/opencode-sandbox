@@ -190,7 +190,7 @@ let
         --setenv HOME "$HOME"
         --setenv USER "''${USER:-user}"
         --setenv PATH "${sandboxPath}"
-        --setenv PS1 '(sandbox) \w > '
+        --setenv PS1 '\[\e[33m\](sandbox) \w > \[\e[0m\]'
         --setenv SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
         --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
         # less and other curses programs need the terminfo database, which
