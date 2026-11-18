@@ -48,6 +48,7 @@ let
     opencode-desktop
     # emacs-pgtk is the Wayland-native Emacs
     emacs-pgtk
+    chromium
   ];
 
   sandboxPath = pkgs.lib.makeBinPath sandboxTools;

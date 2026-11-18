@@ -55,7 +55,7 @@ Other properties:
   Edit `passthroughVars` in `shell.nix` to change it.
 - `PATH` contains only the packages listed in `sandboxTools`: shell basics, git, GnuPG
   with a curses pinentry, ripgrep, curl, less, man, procps, Nix, opencode,
-  opencode-desktop and Emacs. Their man pages and the terminfo database from the Nix
+  opencode-desktop, Emacs and Chromium. Their man pages and the terminfo database from the Nix
   store are made available through `MANPATH` and `TERMINFO_DIRS`.
 - The project directory path exists inside the sandbox, but it is `.sandbox/projects`
   mounted there, so the sandbox sees the same absolute path as the host without seeing
@@ -216,6 +216,9 @@ Liberation and JetBrains Mono Nerd Font), and
   a cookie (Xwayland often does by default). Closing that gap would require a separate
   network namespace.
 - Programs must be Wayland-native. Emacs is installed as `emacs-pgtk` for that reason.
+  Chromium runs as `sandbox chromium`. It keeps its own sandbox, which works inside the
+  bubblewrap sandbox, so it does not need `--no-sandbox`. Its profile is in the tmpfs
+  `$HOME`, so logins and history are lost when the sandbox ends.
 - There is no audio, and no D-Bus session bus except the filtered one described under
   "System theme" below. Chromium-based programs print warnings about blocked D-Bus calls
   (notifications and the like), which can be ignored.
@@ -343,9 +346,10 @@ To reduce the risk:
   for sandbox projects. It also keeps its cookies apart from your other localhost apps.
 - Bind servers to `127.0.0.1`, never `0.0.0.0`, and use an unusual port.
 - Deny every permission prompt from that profile and do not open downloaded files.
-- Strongest option: run Firefox inside the sandbox too (add `firefox` to `sandboxTools`
-  and start `sandbox firefox`), so that the browser executing the page is also
-  confined. Keep its profile under `.sandbox`. This has not been tried.
+- Strongest option: run a browser inside the sandbox too, so that the browser executing
+  the page is also confined. Chromium is available as `sandbox chromium`. Firefox is not
+  installed, but you could add `firefox` to `sandboxTools` and keep its profile under
+  `.sandbox`. Neither has been tested with a real site.
 
 The shared network works in both directions: any local process can reach a server in the
 sandbox, and the sandbox can reach every service on the host's loopback, including
