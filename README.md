@@ -25,6 +25,9 @@ shell.nix
   .local/share/opencode/    opencode state, bound under $HOME in the sandbox
   .local/state/opencode/
   .cache/opencode/
+  .config/nix/              Nix client config, bound under $HOME in the sandbox
+  .local/state/nix/         Nix profiles, bound under $HOME in the sandbox
+  .cache/nix/               Nix evaluation and download caches, bound under $HOME
 ```
 
 ## What the sandbox sees
@@ -34,9 +37,10 @@ shell.nix
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
 | `~/.gnupg` | read/write, backed by `.sandbox/.gnupg` (sandbox keys only) |
+| `~/.config/nix`, `~/.local/state/nix`, `~/.cache/nix` | read/write, backed by `.sandbox/...` |
 | `~/.gitconfig`, `~/.config/git` | read-only |
 | `~/.emacs.d`, `~/.doom.d` | read-only |
-| `/nix`, a few `/etc` files (DNS, TLS, users) | read-only |
+| `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
 | the rest of `$HOME` | not visible (empty tmpfs) |
 
@@ -230,6 +234,57 @@ Notes:
 - This has not been tested on a real system, and the proxy rule syntax in particular
   may need adjusting.
 
+## Nix inside the sandbox
+
+`nix` is on the sandbox's `PATH`, so `nix-shell`, `nix-build` and friends work, and
+`NIX_PATH` is set to `nixpkgs=<the nixpkgs that this shell.nix uses>`, which is also bound
+read-only in case it lives outside `/nix/store`. The sandbox has no store of its own:
+`/nix` is read-only, and Nix talks to the **host's Nix daemon** through
+`/nix/var/nix/daemon-socket/socket`, which is reachable because `/nix` is bound. Nix's
+per-user state (caches, profiles, config) lives under `.sandbox`, not in your real home
+directory. Keeping it there also stops the sandbox from poisoning the caches that your
+own `nix` uses.
+
+This needs care. The daemon identifies a client by its uid, and the sandbox has your uid.
+If you are a *trusted user* of the daemon (listed in `trusted-users`, directly or through
+a group such as `@wheel`), the sandbox could ask it to switch off the build sandbox,
+mount host paths into builds and import unsigned store paths, which is effectively root
+on the host. Membership of the `wheel` group alone does not make you trusted.
+
+So on every start, when the daemon socket exists, `sandbox` runs these checks on the host
+and **refuses to start** if any of them fails or cannot be confirmed:
+
+1. `nix store info --store daemon` must report `Trusted: 0`.
+2. A small test derivation is built through the daemon. Its builder fails if it can see
+   the daemon socket, which is only possible when builds are not sandboxed.
+3. A derivation that asks to opt out of the sandbox (`__noChroot = true`) must be refused,
+   with an error that mentions `__noChroot`. If it builds, the daemon's `sandbox` setting
+   is `relaxed` or `false`. `relaxed` lets any derivation opt out, and the agent can write
+   one.
+
+The two test derivations have the current time in their names, so a result left in the
+store by an earlier run is never reused. Each start therefore builds two tiny
+derivations, which takes a moment and leaves two small store paths for the garbage
+collector. The checks are done by behaviour instead of reading `nix.conf`, because an
+untrusted client cannot query the daemon's own settings. They have been confirmed to work
+on the author's system, but the wording of Nix's refusal message can differ between Nix
+versions (see Troubleshooting). If there is no daemon socket (a single-user install), the
+checks are skipped, and `nix` inside the sandbox will not work, because `/nix` is
+read-only.
+
+What remains even for an untrusted user:
+
+- The sandbox can start builds. They run as the `nixbld` users inside Nix's own build
+  sandbox. Fixed-output derivations have network access, and builds use CPU and disk.
+- A bug in the daemon or in the build sandbox is an attack surface that runs as root, and
+  there have been build sandbox escapes in the past. This is the largest extra exposure of
+  this setup.
+- Store paths that the sandbox adds are visible on the host. They are addressed by hash,
+  so they cannot replace existing paths.
+- Do not run `nix-shell` or `nix-build` on the host on files that the agent wrote without
+  reading them first. Evaluating them runs on the host and can read host files, such as
+  `~/.ssh`, into the world-readable store, where the sandbox can read them.
+
 ## Web servers in the sandbox
 
 The sandbox shares the host network namespace, so a server started inside it (Django,
@@ -279,6 +334,9 @@ sandbox, and the sandbox can reach every service on the host's loopback, includi
 - **The network is open and API keys are in the environment.** A misbehaving agent can
   send project files and the keys anywhere. Restricting the network would need a
   separate network namespace plus a filtering proxy, which this setup does not have.
+- **The Nix daemon is reachable from the sandbox.** The checks above refuse to start in
+  the known-dangerous configurations, but an untrusted user can still start builds, and a
+  bug in the daemon runs as root. See "Nix inside the sandbox".
 - **Host tools are not sandboxed.** Anything you run on the host that reads files the agent
   wrote (builds, tests, `.envrc` in cloned projects, `.dir-locals.el`, Makefiles) executes
   agent-written code with your rights. Review diffs before running such things outside
@@ -309,6 +367,21 @@ sandbox, and the sandbox can reach every service on the host's loopback, includi
   `xdg-dbus-proxy` by hand with the same arguments plus `--log` to see which, and add a
   `--call` rule for it in `shell.nix`. Chromium reports blocked calls as
   `org.freedesktop.DBus.Error.AccessDenied`.
+- **`refusing to start: could not query the Nix daemon`, or the daemon does not report you
+  as an untrusted user**: run `nix store info --store daemon` yourself. If it says
+  `Trusted: 1`, remove your user and groups from `trusted-users` (and
+  `extra-trusted-users`) in the daemon's configuration. Without a `Trusted:` line, your
+  Nix may be too old to report it, and the wrapper refuses on purpose.
+- **`a test build through the Nix daemon failed`**: the printed output has the reason.
+  Check that `nix-build` works through the daemon when run by you on the host. If the
+  error is a missing builder, the test derivation could not see its `bash`.
+- **`the __noChroot test build failed for an unexpected reason`**: the daemon refused, but
+  its message did not contain `__noChroot`. The wording may differ in your Nix version.
+  Look at the printed output and adjust the `grep` in `shell.nix` if it is the expected
+  refusal.
+- **`the Nix daemon built a derivation that opted out of the build sandbox`**: the
+  daemon's `sandbox` setting is `relaxed` or `false`. Set `sandbox = true` in its
+  configuration.
 - **`Connection refused` from git**: `gitd` is not running.
 - **`repository not found`**: the path after the port must match a directory in
   `.gitrepos`, for example `.gitrepos/myproject.git`.

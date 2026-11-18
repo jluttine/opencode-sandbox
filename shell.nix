@@ -4,6 +4,28 @@ let
   # TCP port of the git daemon (listens on 127.0.0.1 only).
   gitDaemonPort = 9418;
 
+  # Test derivations that `sandbox` builds through the Nix daemon to check that the
+  # daemon's build sandbox is on (see the checks in the script). Their names contain
+  # the current time, so an old result in the store is never reused. The builder needs
+  # store context to be visible inside the build sandbox, hence builtins.storePath.
+  sandboxCheck = pkgs.writeText "sandbox-check.nix" ''
+    { bash }: derivation {
+      name = "sandbox-check-" + toString builtins.currentTime;
+      system = builtins.currentSystem;
+      builder = (builtins.storePath bash) + "/bin/bash";
+      args = [ "-c" "if [ -e /nix/var/nix/daemon-socket ]; then echo not-sandboxed >&2; exit 1; fi; echo ok > $out" ];
+    }
+  '';
+  noChrootCheck = pkgs.writeText "sandbox-nochroot-check.nix" ''
+    { bash }: derivation {
+      name = "sandbox-nochroot-check-" + toString builtins.currentTime;
+      system = builtins.currentSystem;
+      builder = (builtins.storePath bash) + "/bin/bash";
+      args = [ "-c" "echo ok > $out" ];
+      __noChroot = true;
+    }
+  '';
+
   # Tools that are visible inside the sandbox (its PATH contains only these).
   sandboxTools = with pkgs; [
     bash
@@ -21,6 +43,7 @@ let
     man
     procps
     which
+    nix
     opencode
     opencode-desktop
     # emacs-pgtk is the Wayland-native Emacs
@@ -86,7 +109,9 @@ let
       #                                 per project (clones from `gitd`), no listing needed
       #   .sandbox/.config/opencode,
       #   .sandbox/.local/share/opencode, .sandbox/.local/state/opencode,
-      #   .sandbox/.cache/opencode      bound writable under $HOME
+      #   .sandbox/.cache/opencode,
+      #   .sandbox/.config/nix, .sandbox/.local/state/nix,
+      #   .sandbox/.cache/nix           bound writable under $HOME
       # So inside the sandbox the project directory contains only what is in
       # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
       #
@@ -115,11 +140,91 @@ let
         "$sandbox_dir/.config/ai.opencode.desktop" \
         "$sandbox_dir/.local/share/opencode" \
         "$sandbox_dir/.local/state/opencode" \
-        "$sandbox_dir/.cache/opencode"
+        "$sandbox_dir/.cache/opencode" \
+        "$sandbox_dir/.config/nix" \
+        "$sandbox_dir/.local/state/nix" \
+        "$sandbox_dir/.cache/nix"
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
+      # Nix inside the sandbox talks to the host's Nix daemon through its socket,
+      # which is reachable because /nix is bound. The daemon identifies clients by
+      # uid, and the sandbox has yours. If you are a trusted user of the daemon, that
+      # is root on the host (trusted users can switch off the build sandbox and import
+      # unsigned store paths). So refuse to start unless the daemon treats you as
+      # untrusted and builds are sandboxed. The checks run on the host, with the same
+      # uid and daemon the sandbox would get, and only when the socket exists.
+      # The build sandbox is tested by behaviour, not by reading config files (an
+      # untrusted client cannot query the daemon's own settings): two small
+      # derivations are built through the daemon. Their names contain the current
+      # time, so a result left in the store by an earlier run is never reused.
+      #   1. a build must not see the host filesystem (it fails if it can see the
+      #      daemon socket, which means that the sandbox is off);
+      #   2. a derivation that asks to opt out of the sandbox with __noChroot must
+      #      be refused. If it builds, `sandbox` is `relaxed` or `false`: `relaxed`
+      #      lets any derivation opt out, and an agent could write one.
+      # Each check builds a derivation, which takes a moment on every start and
+      # leaves a tiny store path for the garbage collector.
+      if [ -S /nix/var/nix/daemon-socket/socket ]; then
+        nix_cmd=(${pkgs.nix}/bin/nix --extra-experimental-features nix-command)
+        # NIX_REMOTE=daemon makes sure that the builds really go through the daemon
+        nix_build=(
+          ${pkgs.coreutils}/bin/env NIX_REMOTE=daemon
+          ${pkgs.nix}/bin/nix-build --no-out-link --argstr bash ${pkgs.bash}
+        )
+
+        if ! store_info="$("''${nix_cmd[@]}" store info --store daemon 2>&1)"; then
+          echo "sandbox: refusing to start: could not query the Nix daemon:" >&2
+          echo "$store_info" >&2
+          exit 1
+        fi
+        if ! echo "$store_info" | ${pkgs.gnugrep}/bin/grep -qx 'Trusted: 0'; then
+          echo "sandbox: refusing to start: the Nix daemon does not report you as an untrusted" >&2
+          echo "user ('Trusted: 0'). Output of 'nix store info --store daemon':" >&2
+          echo "$store_info" >&2
+          exit 1
+        fi
+
+        # Check 1: builds must not see the host filesystem.
+        if ! build_out="$("''${nix_build[@]}" ${sandboxCheck} 2>&1)"; then
+          echo "sandbox: refusing to start: a test build through the Nix daemon failed, so the" >&2
+          echo "Nix build sandbox cannot be confirmed. Output:" >&2
+          echo "$build_out" >&2
+          exit 1
+        fi
+
+        # Check 2: a derivation that opts out of the sandbox must be refused, and the
+        # error must say why (so that an unrelated failure does not count as a pass).
+        if build_out="$("''${nix_build[@]}" ${noChrootCheck} 2>&1)"; then
+          echo "sandbox: refusing to start: the Nix daemon built a derivation that opted out of" >&2
+          echo "the build sandbox (__noChroot), so its 'sandbox' setting is 'relaxed' or 'false'." >&2
+          exit 1
+        fi
+        if ! echo "$build_out" | ${pkgs.gnugrep}/bin/grep -q '__noChroot'; then
+          echo "sandbox: refusing to start: the __noChroot test build failed for an unexpected" >&2
+          echo "reason, so the Nix build sandbox cannot be confirmed. Output:" >&2
+          echo "$build_out" >&2
+          exit 1
+        fi
+      fi
+
       args=(
+        --clearenv
+        --setenv HOME "$HOME"
+        --setenv USER "''${USER:-user}"
+        --setenv PATH "${sandboxPath}"
+        --setenv PS1 '\[\e[33m\](sandbox) \w > \[\e[0m\]'
+        --setenv SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+        --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+        # less and other curses programs need the terminfo database, which
+        # lives in the Nix store instead of the sandbox's /etc or /usr/share.
+        --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
+        # Man pages for the tools in PATH (they live in the Nix store)
+        --setenv MANPATH "${manPath}"
+        # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
+        # sees the host's secret keys. Pinentry can use the sandbox terminal.
+        --setenv GNUPGHOME "$HOME/.gnupg"
+
         --unshare-all
         --share-net            # opencode needs network access for LLM APIs
         --die-with-parent
@@ -156,6 +261,10 @@ let
         # Emacs and Doom configuration (read-only)
         --ro-bind-try "$HOME/.emacs.d" "$HOME/.emacs.d"
         --ro-bind-try "$HOME/.doom.d" "$HOME/.doom.d"
+
+        # Nixpkgs
+        --setenv NIX_PATH "nixpkgs=${toString pkgs.path}"
+        --ro-bind "${toString pkgs.path}" "${toString pkgs.path}"
       )
 
       # A new session stops the sandbox from injecting keystrokes into the host
@@ -187,27 +296,12 @@ let
         --bind "$sandbox_dir/.local/share/opencode" "$HOME/.local/share/opencode"
         --bind "$sandbox_dir/.local/state/opencode" "$HOME/.local/state/opencode"
         --bind "$sandbox_dir/.cache/opencode" "$HOME/.cache/opencode"
+        --bind "$sandbox_dir/.config/nix" "$HOME/.config/nix"
+        --bind "$sandbox_dir/.local/state/nix" "$HOME/.local/state/nix"
+        --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
         --chdir "$project_dir"
       )
 
-      # Clean environment, then add back an allowlist
-      args+=(
-        --clearenv
-        --setenv HOME "$HOME"
-        --setenv USER "''${USER:-user}"
-        --setenv PATH "${sandboxPath}"
-        --setenv PS1 '\[\e[33m\](sandbox) \w > \[\e[0m\]'
-        --setenv SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-        --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-        # less and other curses programs need the terminfo database, which
-        # lives in the Nix store instead of the sandbox's /etc or /usr/share.
-        --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
-        # Man pages for the tools in PATH (they live in the Nix store)
-        --setenv MANPATH "${manPath}"
-        # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
-        # sees the host's secret keys. Pinentry can use the sandbox terminal.
-        --setenv GNUPGHOME "$HOME/.gnupg"
-      )
       for v in ${pkgs.lib.concatStringsSep " " passthroughVars}; do
         if [ -n "''${!v:-}" ]; then
           args+=(--setenv "$v" "''${!v}")
@@ -300,7 +394,8 @@ let
         set -- ${pkgs.bash}/bin/bash
       fi
 
-      exec ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "$@"
+      # Not `exec`: the wrapper has to stay alive to stop the D-Bus proxy afterwards.
+      ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "$@"
     '';
   };
 
