@@ -39,6 +39,7 @@ let
     pinentry-curses
     ripgrep
     curl
+    croc
     gzip
     less
     man

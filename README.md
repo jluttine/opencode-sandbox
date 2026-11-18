@@ -57,7 +57,7 @@ Other properties:
   variables, locale, proxy variables and common API keys such as `ANTHROPIC_API_KEY`).
   Edit `passthroughVars` in `shell.nix` to change it.
 - `PATH` contains only the packages listed in `sandboxTools`: shell basics, git, GnuPG
-  with a curses pinentry, ripgrep, curl, gzip, less, man, procps, Nix, opencode,
+  with a curses pinentry, ripgrep, curl, croc, gzip, less, man, procps, Nix, opencode,
   opencode-desktop, Emacs and Chromium. Their man pages and the terminfo database from the Nix
   store are made available through `MANPATH` and `TERMINFO_DIRS`.
 - The project directory path exists inside the sandbox, but it is `.sandbox/projects`
@@ -112,6 +112,31 @@ The first HTTPS push or fetch that needs a login asks for a username and passwor
 the entry is saved there for later runs. Use a token scoped to the one repository, not
 your account password. The agent can read this file, so a token there can be used by the
 agent too. Delete the file to forget the logins.
+
+### Moving files between the host and the sandbox
+
+The sandbox cannot write outside its own directories, so files that need to leave it
+have to go through a channel. One option is [croc](https://github.com/schollz/croc), which
+is in the sandbox's `PATH`. It sends files over the internet, so both sides need a network
+connection, and the transfer is encrypted with the code phrase. Its default relay is a
+public server, which relays the encrypted data.
+
+Inside the sandbox, send a file. croc prints a code phrase:
+
+```sh
+croc send results.tar.gz
+```
+
+On the host, install croc and receive with that code. croc asks for it interactively:
+
+```sh
+croc
+```
+
+Files go in the current directory on the host. To send files the other way, run
+`croc send` on the host and `croc` in the sandbox.
+
+LocalSend is not used because it is currently broken on NixOS.
 
 ### Working in the sandbox
 
