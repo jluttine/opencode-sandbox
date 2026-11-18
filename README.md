@@ -29,6 +29,7 @@ shell.nix
   .config/nix/              Nix client config, bound under $HOME in the sandbox
   .local/state/nix/         Nix profiles, bound under $HOME in the sandbox
   .cache/nix/               Nix evaluation and download caches, bound under $HOME
+  .emacs.d/.local/cache/    Emacs (Doom) cache, bound at ~/.emacs.d/.local/cache
 ```
 
 ## What the sandbox sees
@@ -41,7 +42,7 @@ shell.nix
 | `~/.config/ai.opencode.desktop` | read/write, backed by `.sandbox/.config/ai.opencode.desktop` |
 | `~/.config/nix`, `~/.local/state/nix`, `~/.cache/nix` | read/write, backed by `.sandbox/...` |
 | `~/.gitconfig`, `~/.config/git` | read-only |
-| `~/.emacs.d`, `~/.doom.d` | read-only |
+| `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/cache`, which is read/write and backed by `.sandbox/.emacs.d/.local/cache` |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
@@ -224,8 +225,11 @@ Liberation and JetBrains Mono Nerd Font), and
   (notifications and the like), which can be ignored.
 - Most of your host configuration is not available. `~/.emacs.d` and `~/.doom.d` are
   bound read-only, so Emacs can read its configuration, but the agent can read it too,
-  so check them for tokens or credentials. Emacs has no writable home of its own, so
-  whatever it writes outside the project directory is lost when the sandbox ends.
+  so check them for tokens or credentials. Emacs can write only to
+  `~/.emacs.d/.local/cache` (kept in `.sandbox`), so whatever it writes elsewhere outside
+  the project directory is lost when the sandbox ends. The mount point
+  `~/.emacs.d/.local/cache` must exist on the host (Doom creates it), because bwrap cannot
+  create it inside the read-only bind.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need something
   like nixGL to get GPU acceleration.
 

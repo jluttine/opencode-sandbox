@@ -114,6 +114,8 @@ let
       #   .sandbox/.cache/opencode,
       #   .sandbox/.config/nix, .sandbox/.local/state/nix,
       #   .sandbox/.cache/nix           bound writable under $HOME
+      #   .sandbox/.emacs.d/.local/cache bound writable at ~/.emacs.d/.local/cache
+      #                                 (the rest of ~/.emacs.d is read-only)
       # So inside the sandbox the project directory contains only what is in
       # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
       #
@@ -145,7 +147,8 @@ let
         "$sandbox_dir/.cache/opencode" \
         "$sandbox_dir/.config/nix" \
         "$sandbox_dir/.local/state/nix" \
-        "$sandbox_dir/.cache/nix"
+        "$sandbox_dir/.cache/nix" \
+        "$sandbox_dir/.emacs.d/.local/cache"
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
@@ -307,6 +310,7 @@ let
         --bind "$sandbox_dir/.config/nix" "$HOME/.config/nix"
         --bind "$sandbox_dir/.local/state/nix" "$HOME/.local/state/nix"
         --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
+        --bind "$sandbox_dir/.emacs.d/.local/cache" "$HOME/.emacs.d/.local/cache"
         --chdir "$project_dir"
       )
 
