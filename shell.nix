@@ -116,6 +116,8 @@ let
       #   .sandbox/.cache/nix           bound writable under $HOME
       #   .sandbox/.emacs.d/.local/cache bound writable at ~/.emacs.d/.local/cache
       #                                 (the rest of ~/.emacs.d is read-only)
+      #   .sandbox/.config/git-credentials  bound at ~/.config/git-credentials (git's
+      #                                 store helper keeps its file here)
       # So inside the sandbox the project directory contains only what is in
       # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
       #
@@ -148,7 +150,8 @@ let
         "$sandbox_dir/.config/nix" \
         "$sandbox_dir/.local/state/nix" \
         "$sandbox_dir/.cache/nix" \
-        "$sandbox_dir/.emacs.d/.local/cache"
+        "$sandbox_dir/.emacs.d/.local/cache" \
+        "$sandbox_dir/.config/git-credentials"
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
@@ -229,6 +232,15 @@ let
         # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
         # sees the host's secret keys. Pinentry can use the sandbox terminal.
         --setenv GNUPGHOME "$HOME/.gnupg"
+        # Git over HTTPS. The host's credential helper (libsecret) needs the desktop
+        # secret service, which the sandbox cannot reach, so use git's own store
+        # helper with a file in .sandbox. The empty first entry clears the helper
+        # list from the host's ~/.gitconfig.
+        --setenv GIT_CONFIG_COUNT 2
+        --setenv GIT_CONFIG_KEY_0 credential.helper
+        --setenv GIT_CONFIG_VALUE_0 ""
+        --setenv GIT_CONFIG_KEY_1 credential.helper
+        --setenv GIT_CONFIG_VALUE_1 "store --file $HOME/.config/git-credentials/credentials"
 
         --unshare-all
         --share-net            # opencode needs network access for LLM APIs
@@ -311,6 +323,7 @@ let
         --bind "$sandbox_dir/.local/state/nix" "$HOME/.local/state/nix"
         --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
         --bind "$sandbox_dir/.emacs.d/.local/cache" "$HOME/.emacs.d/.local/cache"
+        --bind "$sandbox_dir/.config/git-credentials" "$HOME/.config/git-credentials"
         --chdir "$project_dir"
       )
 

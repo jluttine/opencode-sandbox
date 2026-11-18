@@ -30,6 +30,7 @@ shell.nix
   .local/state/nix/         Nix profiles, bound under $HOME in the sandbox
   .cache/nix/               Nix evaluation and download caches, bound under $HOME
   .emacs.d/.local/cache/    Emacs (Doom) cache, bound at ~/.emacs.d/.local/cache
+  .config/git-credentials/  Git's credential store (HTTPS logins), bound under $HOME
 ```
 
 ## What the sandbox sees
@@ -42,6 +43,7 @@ shell.nix
 | `~/.config/ai.opencode.desktop` | read/write, backed by `.sandbox/.config/ai.opencode.desktop` |
 | `~/.config/nix`, `~/.local/state/nix`, `~/.cache/nix` | read/write, backed by `.sandbox/...` |
 | `~/.gitconfig`, `~/.config/git` | read-only |
+| `~/.config/git-credentials` | read/write, backed by `.sandbox/.config/git-credentials` (HTTPS logins only) |
 | `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/cache`, which is read/write and backed by `.sandbox/.emacs.d/.local/cache` |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
@@ -98,6 +100,18 @@ git push agent --tags
 
 The daemon does not create repositories on push, so the bare repository has to exist
 first. It has to be bare, because pushes to a checked-out branch are refused.
+
+### HTTPS credentials in the sandbox
+
+The host's `~/.gitconfig` uses `git-credential-libsecret`, which talks to the desktop
+secret service over D-Bus. The sandbox has no such access, and it must not get it: the
+secret service would expose every secret in your keyring to the agent. So inside the
+sandbox git uses its own `store` helper, and the file is `.sandbox/.config/git-credentials/credentials`.
+
+The first HTTPS push or fetch that needs a login asks for a username and password, and
+the entry is saved there for later runs. Use a token scoped to the one repository, not
+your account password. The agent can read this file, so a token there can be used by the
+agent too. Delete the file to forget the logins.
 
 ### Working in the sandbox
 
