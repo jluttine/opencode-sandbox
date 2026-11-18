@@ -236,6 +236,12 @@ let
         --tmpfs "$HOME"
         --ro-bind /nix /nix
 
+        # opencode extracts a helper program (opencode-pty) at runtime. It is
+        # dynamically linked and asks for the conventional loader path, which
+        # does not exist on NixOS, so point it at the Nix glibc loader.
+        --dir /lib64
+        --symlink ${pkgs.glibc}/lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2
+
         # Basic /bin/sh and /usr/bin/env for scripts
         --dir /bin
         --dir /usr/bin
