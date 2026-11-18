@@ -25,6 +25,7 @@ shell.nix
   .local/share/opencode/    opencode state, bound under $HOME in the sandbox
   .local/state/opencode/
   .cache/opencode/
+  .config/ai.opencode.desktop/   opencode-desktop settings, bound under $HOME
   .config/nix/              Nix client config, bound under $HOME in the sandbox
   .local/state/nix/         Nix profiles, bound under $HOME in the sandbox
   .cache/nix/               Nix evaluation and download caches, bound under $HOME
@@ -37,9 +38,11 @@ shell.nix
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
 | `~/.gnupg` | read/write, backed by `.sandbox/.gnupg` (sandbox keys only) |
+| `~/.config/ai.opencode.desktop` | read/write, backed by `.sandbox/.config/ai.opencode.desktop` |
 | `~/.config/nix`, `~/.local/state/nix`, `~/.cache/nix` | read/write, backed by `.sandbox/...` |
 | `~/.gitconfig`, `~/.config/git` | read-only |
 | `~/.emacs.d`, `~/.doom.d` | read-only |
+| `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
 | the rest of `$HOME` | not visible (empty tmpfs) |
@@ -50,6 +53,10 @@ Other properties:
 - The environment is cleared. Only a short allowlist is passed through (terminal
   variables, locale, proxy variables and common API keys such as `ANTHROPIC_API_KEY`).
   Edit `passthroughVars` in `shell.nix` to change it.
+- `PATH` contains only the packages listed in `sandboxTools`: shell basics, git, GnuPG
+  with a curses pinentry, ripgrep, curl, less, man, procps, Nix, opencode,
+  opencode-desktop and Emacs. Their man pages and the terminfo database from the Nix
+  store are made available through `MANPATH` and `TERMINFO_DIRS`.
 - The project directory path exists inside the sandbox, but it is `.sandbox/projects`
   mounted there, so the sandbox sees the same absolute path as the host without seeing
   anything else in it. Only the bind mounts above are writable.
@@ -123,6 +130,21 @@ exported from the sandbox and imported on the host (or added to GitHub) with:
 sandbox gpg --armor --export > /path/to/project/sandbox-signing-key.asc
 ```
 
+Notes:
+
+- The key can be read and used by the agent. With an empty passphrase it can sign
+  anything without you. With a passphrase, it can still sign while `gpg-agent` has the
+  passphrase cached.
+- `gpg-agent` is pointed at the curses pinentry by a read-only `/etc/gnupg/gpg-agent.conf`
+  inside the sandbox. A `~/.gnupg/gpg-agent.conf` in `.sandbox/.gnupg` overrides it.
+- `--new-session` takes away the controlling terminal, which pinentry needs. So when the
+  command is started from a terminal, that session's pty is bound as `/dev/tty` and
+  `GPG_TTY=/dev/tty` is set. The sandbox already holds this pty as its standard input
+  and output, so this adds no new access to it. As far as I understand, keystroke
+  injection (`TIOCSTI`) is still not possible: the pty belongs to your shell's session,
+  and the sandbox is in a different one, so the pty cannot become the controlling
+  terminal of the sandbox. I haven't verified that.
+
 ### Getting the work back
 
 From your own clone on the host:
@@ -181,7 +203,8 @@ unsandboxed, as you.
 
 GUI programs such as Emacs and opencode-desktop work through Wayland. When a Wayland
 socket exists on the host, the sandbox also gets that socket, the GPU devices
-(`/dev/dri`, `/sys`, `/run/opengl-driver`), generated font configuration, and
+(`/dev/dri`, `/sys`, `/run/opengl-driver`), a generated font configuration (DejaVu,
+Liberation and JetBrains Mono Nerd Font), and
 `XDG_SESSION_TYPE=wayland` so that Electron picks Wayland. Without a Wayland session
 (SSH, headless) none of this is added.
 
@@ -196,9 +219,10 @@ socket exists on the host, the sandbox also gets that socket, the GPU devices
 - There is no audio, and no D-Bus session bus except the filtered one described under
   "System theme" below. Chromium-based programs print warnings about blocked D-Bus calls
   (notifications and the like), which can be ignored.
-- Your host configuration is not available. For Emacs that means no `~/.emacs.d`;
-  bind it read-only in `shell.nix` if you want it, and keep anything it writes under
-  `.sandbox`.
+- Most of your host configuration is not available. `~/.emacs.d` and `~/.doom.d` are
+  bound read-only, so Emacs can read its configuration, but the agent can read it too,
+  so check them for tokens or credentials. Emacs has no writable home of its own, so
+  whatever it writes outside the project directory is lost when the sandbox ends.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need something
   like nixGL to get GPU acceleration.
 
@@ -354,8 +378,9 @@ sandbox, and the sandbox can reach every service on the host's loopback, includi
 
 - **`bwrap: Can't find source path ...`**: a bind source is missing. Run
   `chmod 700 .sandbox` and check that the directories listed above exist.
-- **`attribute 'opencode' / 'emacs-pgtk' missing`**: your nixpkgs is too old or lacks
-  the package. `opencode-desktop` is optional and silently skipped when absent.
+- **`attribute 'opencode' / 'opencode-desktop' / 'emacs-pgtk' missing`** (or a font such
+  as `nerd-fonts.jetbrains-mono`): your nixpkgs is too old or lacks the package. They
+  are all required, because `shell.nix` lists them without a fallback.
 - **`Missing X server or $DISPLAY`** (Electron): the Wayland environment was not set up.
   Check inside the sandbox with `echo $WAYLAND_DISPLAY $XDG_SESSION_TYPE` and
   `ls $XDG_RUNTIME_DIR`. As a stopgap, pass `--ozone-platform=wayland` to the program.
