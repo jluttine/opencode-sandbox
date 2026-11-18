@@ -17,3 +17,7 @@
   ```sh
   git commit -m "Short summary" -m "Longer explanation." -m "Made with: <AI model name and version>"
   ```
+
+## Pushing
+
+- Ask for permission before running `git push`, unless the user explicitly tells you to push.
