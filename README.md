@@ -31,6 +31,8 @@ shell.nix
   .cache/nix/               Nix evaluation and download caches, bound under $HOME
   .emacs.d/.local/cache/    Emacs (Doom) cache, bound at ~/.emacs.d/.local/cache
   .config/git-credentials/  Git's credential store (HTTPS logins), bound under $HOME
+  .config/eca/             ECA config, bound under $HOME in the sandbox
+  .cache/eca/              ECA cache, bound under $HOME in the sandbox
 ```
 
 ## What the sandbox sees
@@ -44,6 +46,7 @@ shell.nix
 | `~/.config/nix`, `~/.local/state/nix`, `~/.cache/nix` | read/write, backed by `.sandbox/...` |
 | `~/.gitconfig`, `~/.config/git` | read-only |
 | `~/.config/git-credentials` | read/write, backed by `.sandbox/.config/git-credentials` (HTTPS logins only) |
+| `~/.config/eca`, `~/.cache/eca` | read/write, backed by `.sandbox/.config/eca` and `.sandbox/.cache/eca` |
 | `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/cache`, which is read/write and backed by `.sandbox/.emacs.d/.local/cache` |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
@@ -57,7 +60,7 @@ Other properties:
   variables, locale, proxy variables and common API keys such as `ANTHROPIC_API_KEY`).
   Edit `passthroughVars` in `shell.nix` to change it.
 - `PATH` contains only the packages listed in `sandboxTools`: shell basics, git, GnuPG
-  with a curses pinentry, ripgrep, curl, croc, gzip, less, man, procps, Nix, opencode,
+  with a curses pinentry, ripgrep, curl, croc, eca, gzip, less, man, procps, Nix, opencode,
   opencode-desktop, Emacs and Chromium. Their man pages and the terminfo database from the Nix
   store are made available through `MANPATH` and `TERMINFO_DIRS`.
 - The project directory path exists inside the sandbox, but it is `.sandbox/projects`

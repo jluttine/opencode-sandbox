@@ -40,6 +40,7 @@ let
     ripgrep
     curl
     croc
+    eca
     gzip
     less
     man
@@ -119,6 +120,7 @@ let
       #                                 (the rest of ~/.emacs.d is read-only)
       #   .sandbox/.config/git-credentials  bound at ~/.config/git-credentials (git's
       #                                 store helper keeps its file here)
+      #   .sandbox/.config/eca, .sandbox/.cache/eca  bound writable under $HOME
       # So inside the sandbox the project directory contains only what is in
       # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
       #
@@ -152,7 +154,9 @@ let
         "$sandbox_dir/.local/state/nix" \
         "$sandbox_dir/.cache/nix" \
         "$sandbox_dir/.emacs.d/.local/cache" \
-        "$sandbox_dir/.config/git-credentials"
+        "$sandbox_dir/.config/git-credentials" \
+        "$sandbox_dir/.config/eca" \
+        "$sandbox_dir/.cache/eca"
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
@@ -325,6 +329,8 @@ let
         --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
         --bind "$sandbox_dir/.emacs.d/.local/cache" "$HOME/.emacs.d/.local/cache"
         --bind "$sandbox_dir/.config/git-credentials" "$HOME/.config/git-credentials"
+        --bind "$sandbox_dir/.config/eca" "$HOME/.config/eca"
+        --bind "$sandbox_dir/.cache/eca" "$HOME/.cache/eca"
         --chdir "$project_dir"
       )
 
