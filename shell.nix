@@ -51,6 +51,7 @@ let
     opencode-desktop
     # emacs-pgtk is the Wayland-native Emacs
     emacs-pgtk
+    python3
     chromium
   ];
 

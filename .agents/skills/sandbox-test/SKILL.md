@@ -39,7 +39,6 @@ left in `.sandbox` persist and are visible to the next sandbox run.
 
 ## Known pitfalls
 
-- `python3` is not on the PATH. Use bash, sed, or `nix-instantiate`.
 - croc 10 reads its code from `CROC_SECRET`, not from the command line.
 - Build with the default `NIX_PATH`. A pinned nixpkgs may lack packages such as `eca`.
 - To check Doom Emacs starts: `emacs --batch -l ~/.emacs.d/early-init.el` inside the

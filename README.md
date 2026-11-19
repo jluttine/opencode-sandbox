@@ -65,7 +65,7 @@ Other properties:
   Edit `passthroughVars` in `shell.nix` to change it.
 - `PATH` contains only the packages listed in `sandboxTools`: shell basics, git, GnuPG
   with a curses pinentry, ripgrep, curl, croc, eca, gzip, less, man, procps, Nix, opencode,
-  opencode-desktop, Emacs and Chromium. Their man pages and the terminfo database from the Nix
+  opencode-desktop, Emacs, Python 3 and Chromium. Their man pages and the terminfo database from the Nix
   store are made available through `MANPATH` and `TERMINFO_DIRS`.
 - The project directory path exists inside the sandbox, but it is `.sandbox/projects`
   mounted there, so the sandbox sees the same absolute path as the host without seeing
