@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build shell.nix and run the given command inside the built sandbox.
-# Usage: run-in-sandbox.sh bash -c '...'
+# Build shell.nix and run the given command inside the built sandbox. Usage:
+# run-in-sandbox.sh bash -c '...'
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"

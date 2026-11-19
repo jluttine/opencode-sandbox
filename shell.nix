@@ -4,10 +4,11 @@ let
   # TCP port of the git daemon (listens on 127.0.0.1 only).
   gitDaemonPort = 9418;
 
-  # Test derivations that `sandbox` builds through the Nix daemon to check that the
-  # daemon's build sandbox is on (see the checks in the script). Their names contain
-  # the current time, so an old result in the store is never reused. The builder needs
-  # store context to be visible inside the build sandbox, hence builtins.storePath.
+  # Test derivations that `sandbox` builds through the Nix daemon to check that
+  # the daemon's build sandbox is on (see the checks in the script). Their
+  # names contain the current time, so an old result in the store is never
+  # reused. The builder needs store context to be visible inside the build
+  # sandbox, hence builtins.storePath.
   sandboxCheck = pkgs.writeText "sandbox-check.nix" ''
     { bash }: derivation {
       name = "sandbox-check-" + toString builtins.currentTime;
@@ -69,9 +70,9 @@ let
     ];
   };
 
-  # gpg-agent looks for pinentry in its libexec directory, not in PATH.
-  # A system-wide config points it at the pinentry from the sandbox's PATH;
-  # a user config in ~/.gnupg can still override this.
+  # gpg-agent looks for pinentry in its libexec directory, not in PATH. A
+  # system-wide config points it at the pinentry from the sandbox's PATH; a
+  # user config in ~/.gnupg can still override this.
   gpgAgentConf = pkgs.writeText "gpg-agent.conf" ''
     pinentry-program ${pkgs.pinentry-curses}/bin/pinentry
   '';
@@ -104,40 +105,46 @@ let
     name = "sandbox";
     text = ''
       # Usage: sandbox            interactive sandboxed bash
-      #        sandbox CMD ARGS   run CMD inside the sandbox, e.g. `sandbox opencode`
-      #                           or `sandbox emacs`
+      #        sandbox CMD ARGS   run CMD inside the sandbox, e.g.
+      #                           `sandbox opencode` or `sandbox emacs`
       #
-      # Everything the sandbox can write lives in ./.sandbox, which has mode 000 on
-      # the host so that it cannot be entered by accident:
-      #   .sandbox/projects             bound writable at the project directory itself
-      #                                 (the directory of this shell.nix); one directory
-      #                                 per project (clones from `gitd`), no listing needed
+      # Everything the sandbox can write lives in ./.sandbox, which has mode
+      # 000 on the host so that it cannot be entered by accident:
+      #   .sandbox/projects             bound writable at the project directory
+      #                                 itself (the directory of this
+      #                                 shell.nix); one directory per project
+      #                                 (clones from `gitd`), no listing needed
       #   .sandbox/.config/opencode,
       #   .sandbox/.local/share/opencode, .sandbox/.local/state/opencode,
       #   .sandbox/.cache/opencode,
       #   .sandbox/.config/nix, .sandbox/.local/state/nix,
       #   .sandbox/.cache/nix           bound writable under $HOME
-      #   .sandbox/.emacs.d/.local/{cache,etc,state}  bound writable at the same
-      #                                 places under ~/.emacs.d/.local, starting empty.
-      #                                 Doom's profile init (etc/@) and native-compiled
-      #                                 files (cache/eln) are bound back read-only.
+      #   .sandbox/.emacs.d/.local/{cache,etc,state}  bound writable at the
+      #                                 same places under ~/.emacs.d/.local,
+      #                                 starting empty.
+      #                                 Doom's profile init (etc/@) and
+      #                                 native-compiled files (cache/eln) are
+      #                                 bound back read-only.
       #                                 The rest of ~/.emacs.d is read-only.
-      #   .sandbox/.config/git-credentials  bound at ~/.config/git-credentials (git's
-      #                                 store helper keeps its file here)
+      #   .sandbox/.config/git-credentials  bound at
+      #                                 ~/.config/git-credentials (git's store
+      #                                 helper keeps its file here)
       #   .sandbox/.config/eca, .sandbox/.cache/eca  bound writable under $HOME
       # So inside the sandbox the project directory contains only what is in
       # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
       #
-      # Inside the sandbox, clone from the daemon (started with `gitd` on the host):
+      # Inside the sandbox, clone from the daemon (started with `gitd` on the
+      # host):
       #   git clone git://127.0.0.1:${toString gitDaemonPort}/<repo>.git <name>
       #
-      # To inspect the contents on the host, run `chmod 700 .sandbox`, do the work,
-      # and start `sandbox` again: it locks the directory again.
+      # To inspect the contents on the host, run `chmod 700 .sandbox`, do the
+      # work, and start `sandbox` again: it locks the directory again.
       #
-      # GUI programs work through Wayland only (no X11: X11 clients can read the
-      # keystrokes and screen of every other window and type into host windows,
-      # which would defeat the sandbox). Display and GPU access are added only when
-      # a Wayland socket exists on the host, so headless sessions do not get them.
+      # GUI programs work through Wayland only (no X11: X11 clients can read
+      # the keystrokes and screen of every other window and type into host
+      # windows, which would defeat the sandbox). Display and GPU access are
+      # added only when a Wayland socket exists on the host, so headless
+      # sessions do not get them.
 
       project_dir="${toString ./.}"
       sandbox_dir="$project_dir/.sandbox"
@@ -166,27 +173,30 @@ let
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
-      # Nix inside the sandbox talks to the host's Nix daemon through its socket,
-      # which is reachable because /nix is bound. The daemon identifies clients by
-      # uid, and the sandbox has yours. If you are a trusted user of the daemon, that
-      # is root on the host (trusted users can switch off the build sandbox and import
-      # unsigned store paths). So refuse to start unless the daemon treats you as
-      # untrusted and builds are sandboxed. The checks run on the host, with the same
-      # uid and daemon the sandbox would get, and only when the socket exists.
-      # The build sandbox is tested by behaviour, not by reading config files (an
-      # untrusted client cannot query the daemon's own settings): two small
-      # derivations are built through the daemon. Their names contain the current
-      # time, so a result left in the store by an earlier run is never reused.
-      #   1. a build must not see the host filesystem (it fails if it can see the
-      #      daemon socket, which means that the sandbox is off);
-      #   2. a derivation that asks to opt out of the sandbox with __noChroot must
-      #      be refused. If it builds, `sandbox` is `relaxed` or `false`: `relaxed`
-      #      lets any derivation opt out, and an agent could write one.
+      # Nix inside the sandbox talks to the host's Nix daemon through its
+      # socket, which is reachable because /nix is bound. The daemon identifies
+      # clients by uid, and the sandbox has yours. If you are a trusted user of
+      # the daemon, that is root on the host (trusted users can switch off the
+      # build sandbox and import unsigned store paths). So refuse to start
+      # unless the daemon treats you as untrusted and builds are sandboxed. The
+      # checks run on the host, with the same uid and daemon the sandbox would
+      # get, and only when the socket exists. The build sandbox is tested by
+      # behaviour, not by reading config files (an untrusted client cannot
+      # query the daemon's own settings): two small derivations are built
+      # through the daemon. Their names contain the current time, so a result
+      # left in the store by an earlier run is never reused.
+      #   1. a build must not see the host filesystem (it fails if it can see
+      #      the daemon socket, which means that the sandbox is off);
+      #   2. a derivation that asks to opt out of the sandbox with __noChroot
+      #      must be refused. If it builds, `sandbox` is `relaxed` or `false`:
+      #      `relaxed` lets any derivation opt out, and an agent could write
+      #      one.
       # Each check builds a derivation, which takes a moment on every start and
       # leaves a tiny store path for the garbage collector.
       if [ -S /nix/var/nix/daemon-socket/socket ]; then
         nix_cmd=(${pkgs.nix}/bin/nix --extra-experimental-features nix-command)
-        # NIX_REMOTE=daemon makes sure that the builds really go through the daemon
+        # NIX_REMOTE=daemon makes sure that the builds really go through the
+        # daemon
         nix_build=(
           ${pkgs.coreutils}/bin/env NIX_REMOTE=daemon
           ${pkgs.nix}/bin/nix-build --no-out-link --argstr bash ${pkgs.bash}
@@ -212,8 +222,9 @@ let
           exit 1
         fi
 
-        # Check 2: a derivation that opts out of the sandbox must be refused, and the
-        # error must say why (so that an unrelated failure does not count as a pass).
+        # Check 2: a derivation that opts out of the sandbox must be refused,
+        # and the error must say why (so that an unrelated failure does not
+        # count as a pass).
         if build_out="$("''${nix_build[@]}" ${noChrootCheck} 2>&1)"; then
           echo "sandbox: refusing to start: the Nix daemon built a derivation that opted out of" >&2
           echo "the build sandbox (__noChroot), so its 'sandbox' setting is 'relaxed' or 'false'." >&2
@@ -243,10 +254,10 @@ let
         # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
         # sees the host's secret keys. Pinentry can use the sandbox terminal.
         --setenv GNUPGHOME "$HOME/.gnupg"
-        # Git over HTTPS. The host's credential helper (libsecret) needs the desktop
-        # secret service, which the sandbox cannot reach, so use git's own store
-        # helper with a file in .sandbox. The empty first entry clears the helper
-        # list from the host's ~/.gitconfig.
+        # Git over HTTPS. The host's credential helper (libsecret) needs the
+        # desktop secret service, which the sandbox cannot reach, so use git's
+        # own store helper with a file in .sandbox. The empty first entry
+        # clears the helper list from the host's ~/.gitconfig.
         --setenv GIT_CONFIG_COUNT 2
         --setenv GIT_CONFIG_KEY_0 credential.helper
         --setenv GIT_CONFIG_VALUE_0 ""
@@ -317,11 +328,12 @@ let
         args+=(--dev-bind "$gpg_tty" /dev/tty)
       fi
 
-      # The only writable locations are these binds. .sandbox itself is not visible
-      # inside the sandbox: its subdirectories are mounted at their final places, and
-      # the project directory is replaced by .sandbox/projects. The sources are
-      # resolved by bwrap itself while it sets up the sandbox, so the host-side mode
-      # 000 of .sandbox does not get in the way.
+      # The only writable locations are these binds. .sandbox itself is not
+      # visible inside the sandbox: its subdirectories are mounted at their
+      # final places, and the project directory is replaced by
+      # .sandbox/projects. The sources are resolved by bwrap itself while it
+      # sets up the sandbox, so the host-side mode 000 of .sandbox does not get
+      # in the way.
       args+=(
         --bind "$sandbox_dir/projects" "$project_dir"
         --bind "$sandbox_dir/.gnupg" "$HOME/.gnupg"
@@ -370,8 +382,8 @@ let
       trap cleanup EXIT
 
       # GUI support (after --clearenv, so that the variables survive). Wayland
-      # clients are handled separately by the compositor, so the sandbox only gets
-      # its own windows.
+      # clients are handled separately by the compositor, so the sandbox only
+      # gets its own windows.
       runtime_dir="''${XDG_RUNTIME_DIR:-}"
       if [ -n "$runtime_dir" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
           && [ -S "$runtime_dir/$WAYLAND_DISPLAY" ]; then
@@ -398,15 +410,16 @@ let
 
         # Let GUI programs read the light/dark preference ("system" theme). The
         # sandbox never sees the real session bus, which would be an escape (it
-        # can start processes through the desktop). Instead, xdg-dbus-proxy runs
-        # on the host and only forwards read access to the portal's Settings
-        # interface (Read, ReadAll and the SettingChanged signal), plus
-        # Properties.Get, which Chromium uses to check the portal's version
-        # before reading the settings.  Everything else is invisible to the
-        # client. The portal's other interfaces (file chooser, screenshots,
+        # can start processes through the desktop). Instead, xdg-dbus-proxy
+        # runs on the host and only forwards read access to the portal's
+        # Settings interface (Read, ReadAll and the SettingChanged signal),
+        # plus Properties.Get, which Chromium uses to check the portal's
+        # version before reading the settings.  Everything else is invisible to
+        # the client. The portal's other interfaces (file chooser, screenshots,
         # opening URLs, ...) stay unreachable as long as no rule for them is
-        # added here. The Settings interface also publishes other values such as
-        # font names and the accent colour, so the sandbox can read those too.
+        # added here. The Settings interface also publishes other values such
+        # as font names and the accent colour, so the sandbox can read those
+        # too.
         bus_addr="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime_dir/bus}"
         proxy_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-bus.XXXXXX")"
         ${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy "$bus_addr" "$proxy_dir/bus" --filter \
@@ -436,16 +449,17 @@ let
         set -- ${pkgs.bash}/bin/bash
       fi
 
-      # Not `exec`: the wrapper has to stay alive to stop the D-Bus proxy afterwards.
+      # Not `exec`: the wrapper has to stay alive to stop the D-Bus proxy
+      # afterwards.
       ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "$@"
     '';
   };
 
-  # Serves ./.gitrepos over git:// on 127.0.0.1, inside its own bwrap sandbox that
-  # can only write to ./.gitrepos. The sandbox shares the host network (the client
-  # needs to reach the port), so the daemon has no authentication: any local
-  # process can read and push. Pushes run the repositories' server-side hooks
-  # inside this sandbox, with only the tools in `daemonPath`.
+  # Serves ./.gitrepos over git:// on 127.0.0.1, inside its own bwrap sandbox
+  # that can only write to ./.gitrepos. The sandbox shares the host network
+  # (the client needs to reach the port), so the daemon has no authentication:
+  # any local process can read and push. Pushes run the repositories'
+  # server-side hooks inside this sandbox, with only the tools in `daemonPath`.
   gitd = pkgs.writeShellApplication {
     name = "gitd";
     text = ''
