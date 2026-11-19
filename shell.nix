@@ -1,9 +1,6 @@
 { pkgs ? import <nixpkgs> { } }:
 
 let
-  # TCP port of the git daemon (listens on 127.0.0.1 only).
-  gitDaemonPort = 9418;
-
   # Test derivations that `sandbox` builds through the Nix daemon to check that
   # the daemon's build sandbox is on (see the checks in the script). Their
   # names contain the current time, so an old result in the store is never
@@ -92,9 +89,6 @@ let
     pinentry-program ${pkgs.pinentry-curses}/bin/pinentry
   '';
 
-  # Tools for the git daemon and for the server-side hooks that run inside it.
-  daemonPath = pkgs.lib.makeBinPath (with pkgs; [ git bash coreutils gnugrep gnused gawk ]);
-
   # Environment variables passed through from the host if they are set.
   passthroughVars = [
     "TERM"
@@ -128,7 +122,7 @@ let
       #   .sandbox/projects             bound writable at the project directory
       #                                 itself (the directory of this
       #                                 shell.nix); one directory per project
-      #                                 (clones from `gitd`), no listing needed
+      #                                 no listing needed
       #   .sandbox/.config/opencode,
       #   .sandbox/.local/share/opencode, .sandbox/.local/state/opencode,
       #   .sandbox/.cache/opencode,
@@ -146,11 +140,7 @@ let
       #                                 helper keeps its file here)
       #   .sandbox/.config/eca, .sandbox/.cache/eca  bound writable under $HOME
       # So inside the sandbox the project directory contains only what is in
-      # .sandbox/projects; shell.nix, .envrc, .gitrepos, ... are not visible.
-      #
-      # Inside the sandbox, clone from the daemon (started with `gitd` on the
-      # host):
-      #   git clone git://127.0.0.1:${toString gitDaemonPort}/<repo>.git <name>
+      # .sandbox/projects; shell.nix, .envrc, ... are not visible.
       #
       # To inspect the contents on the host, run `chmod 700 .sandbox`, do the
       # work, and start `sandbox` again: it locks the directory again.
@@ -469,57 +459,13 @@ let
       ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "$@"
     '';
   };
-
-  # Serves ./.gitrepos over git:// on 127.0.0.1, inside its own bwrap sandbox
-  # that can only write to ./.gitrepos. The sandbox shares the host network
-  # (the client needs to reach the port), so the daemon has no authentication:
-  # any local process can read and push. Pushes run the repositories'
-  # server-side hooks inside this sandbox, with only the tools in `daemonPath`.
-  gitd = pkgs.writeShellApplication {
-    name = "gitd";
-    text = ''
-      project_dir="${toString ./.}"
-      gitrepos_dir="$project_dir/.gitrepos"
-      ${pkgs.coreutils}/bin/mkdir -p "$gitrepos_dir"
-
-      exec ${pkgs.bubblewrap}/bin/bwrap \
-        --unshare-all \
-        --share-net \
-        --die-with-parent \
-        --new-session \
-        --proc /proc \
-        --dev /dev \
-        --tmpfs /tmp \
-        --ro-bind /nix /nix \
-        --dir /bin \
-        --dir /usr/bin \
-        --symlink ${pkgs.bash}/bin/sh /bin/sh \
-        --symlink ${pkgs.coreutils}/bin/env /usr/bin/env \
-        --ro-bind-try /etc/passwd /etc/passwd \
-        --ro-bind-try /etc/group /etc/group \
-        --bind "$gitrepos_dir" "$gitrepos_dir" \
-        --clearenv \
-        --setenv HOME /tmp \
-        --setenv PATH "${daemonPath}" \
-        --setenv GIT_CONFIG_NOSYSTEM 1 \
-        ${pkgs.git}/bin/git -c receive.fsckObjects=true daemon \
-          --base-path="$gitrepos_dir" \
-          --export-all \
-          --enable=receive-pack \
-          --listen=127.0.0.1 \
-          --port=${toString gitDaemonPort} \
-          --reuseaddr \
-          "$gitrepos_dir"
-    '';
-  };
 in
 pkgs.mkShell {
   name = "opencode-sandbox";
 
-  packages = [ sandbox gitd ];
+  packages = [ sandbox ];
 
   shellHook = ''
-    echo "Run 'gitd' (in its own terminal) to serve .gitrepos on git://127.0.0.1:${toString gitDaemonPort}/"
     echo "Run 'sandbox' for a sandboxed bash, or 'sandbox opencode' / 'sandbox emacs' to start a program in it."
   '';
 }

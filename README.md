@@ -3,8 +3,7 @@
 A Nix shell that runs [opencode](https://opencode.ai) (and other programs,
 including GUI ones) inside a
 [bubblewrap](https://github.com/containers/bubblewrap) sandbox. The sandbox can
-only see and write a small set of directories, and git traffic between it and
-your real repositories goes through a local git daemon.
+only see and write a small set of directories.
 
 > Status: written without being run on a real system. Expect to fix small
 > things on
@@ -18,9 +17,8 @@ directory*):
 ```
 shell.nix
 .envrc                      optional, e.g. `use nix` for direnv
-.gitrepos/                  bare repositories served by `gitd` (host only)
 .sandbox/                   mode 000 on the host; everything the sandbox can write
-  projects/                 one directory per project, cloned from `gitd`;
+  projects/                 one directory per project;
                             appears as the project directory inside the sandbox
   .gnupg/                   sandbox-only GnuPG home, bound at ~/.gnupg
   .config/opencode/         opencode config, bound under $HOME in the sandbox
@@ -56,7 +54,7 @@ shell.nix
 | `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/{cache,etc,state}`, which are read/write and backed by `.sandbox/.emacs.d/.local/...`. They start empty, so workspaces, session files and logs are separate from the host. Two directories inside them come from the host read-only: `.local/etc/@` (Doom's profile init) and `.local/cache/eln` (native-compiled Emacs Lisp) |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
-| `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
+| `shell.nix`, `.envrc`, `.sandbox` itself | not visible |
 | the rest of `$HOME` | not visible (empty tmpfs) |
 
 Other properties:
@@ -94,31 +92,22 @@ Enter the shell (or let direnv do it):
 nix-shell
 ```
 
-It provides two commands:
+It provides one command:
 
-- `gitd` serves `.gitrepos` over `git://127.0.0.1:9418/`. Run it in its own
-  terminal.
 - `sandbox` starts a sandboxed bash. `sandbox CMD ARGS...` runs a command in
   the sandbox, for example `sandbox opencode`, `sandbox emacs` or `sandbox
   opencode-desktop`.
 
-### First-time setup of a repository
+### Setting up a repository
 
-On the host, create an empty bare repository and push your existing clone to
-it:
+Each project is a clone inside `.sandbox/projects`, so clone it from a remote
+inside the sandbox. An HTTPS remote works with the credentials described in the
+next section:
 
 ```sh
-git init --bare .gitrepos/myproject.git
-
-cd /path/to/your/clone
-git remote add agent /path/to/project_dir/.gitrepos/myproject.git   # a plain path works on the host
-git push agent --all
-git push agent --tags
+sandbox
+git clone https://github.com/you/myproject.git myproject
 ```
-
-The daemon does not create repositories on push, so the bare repository has to
-exist first. It has to be bare, because pushes to a checked-out branch are
-refused.
 
 ### HTTPS credentials in the sandbox
 
@@ -165,14 +154,13 @@ LocalSend is not used because it is currently broken on NixOS.
 
 ```sh
 sandbox
-git clone git://127.0.0.1:9418/myproject.git myproject   # ends up in .sandbox/projects/myproject on the host
 cd myproject
 opencode
 ```
 
 The sandbox starts in the project directory, which inside the sandbox is
-`.sandbox/projects`. Commit and push as usual: the agent's pushes reach the
-daemon, not your real clone.
+`.sandbox/projects`. The agent's pushes go to the remote the clone came from,
+not to your host clone.
 
 ### Commit signing in the sandbox
 
@@ -213,12 +201,12 @@ Notes:
 
 ### Getting the work back
 
-From your own clone on the host:
+From your own clone on the host, fetch from the same remote:
 
 ```sh
-git fetch agent
-git log agent/some-branch
-git merge agent/some-branch     # or cherry-pick, after reviewing
+git fetch origin
+git log origin/some-branch
+git merge origin/some-branch    # or cherry-pick, after reviewing
 ```
 
 Fetching does not run hooks and is the safe direction.
@@ -233,38 +221,7 @@ chmod 700 .sandbox
 The next `sandbox` start sets it back to `000`. Avoid running `git` or editor
 integrations such as magit inside the agent's clones, because their
 `.git/hooks` and `.git/config` can contain commands the agent wrote that run
-unsandboxed on the host. Fetch from the daemon's repositories instead.
-
-## Restricting what the agent may push
-
-`gitd` has no authentication: any local process can read from it and push to
-it. To keep the agent away from `main`, add an `update` hook to each bare
-repository, from the host, because the agent cannot write to `.gitrepos`:
-
-```sh
-#!/bin/sh
-# .gitrepos/myproject.git/hooks/update   (chmod +x)
-refname="$1"
-
-# Local pushes from the host do not go through the daemon, so REMOTE_ADDR is unset
-[ -z "$REMOTE_ADDR" ] && exit 0
-
-case "$refname" in
-  refs/heads/agent/*) exit 0 ;;
-esac
-
-echo "push rejected: the agent may only write refs/heads/agent/*" >&2
-exit 1
-```
-
-Test it once by pushing `main` over `git://` (rejected) and by path from the
-host (accepted). To also forbid force-pushes and deletions, set
-`receive.denyNonFastForwards` and `receive.denyDeletes` to `true` in the
-repository's config.
-
-Pushes over the daemon run the repository's server-side hooks inside the
-daemon's own sandbox, which can only write to `.gitrepos`. Pushes by path from
-the host run them unsandboxed, as you.
+unsandboxed on the host. Fetch from the remote instead.
 
 ## GUI programs
 
@@ -445,7 +402,7 @@ To reduce the risk:
 
 The shared network works in both directions: any local process can reach a
 server in the sandbox, and the sandbox can reach every service on the host's
-loopback, including `gitd`, which has no authentication.
+loopback.
 
 ## Limitations
 
@@ -467,9 +424,6 @@ loopback, including `gitd`, which has no authentication.
   (older kernels). It prevents the sandbox from injecting keystrokes into your
   terminal, but it also disables Ctrl-C and job control. On current kernels the
   sysctl is `0` and it is skipped.
-- **Repository maintenance.** Normal use of the daemon and host git on the same
-  bare repository is safe because git uses lock files, but avoid `git gc
-  --prune=now` or `git repack -ad` while a push may be running.
 - **`chmod 000` only guards against accidents.** You own `.sandbox`, so you can
   always `chmod` it back.
 
@@ -511,6 +465,3 @@ loopback, including `gitd`, which has no authentication.
 - **`the Nix daemon built a derivation that opted out of the build sandbox`**:
   the daemon's `sandbox` setting is `relaxed` or `false`. Set `sandbox = true`
   in its configuration.
-- **`Connection refused` from git**: `gitd` is not running.
-- **`repository not found`**: the path after the port must match a directory in
-  `.gitrepos`, for example `.gitrepos/myproject.git`.
