@@ -32,6 +32,7 @@ let
     bash
     coreutils
     findutils
+    diffutils
     gnugrep
     gnused
     gawk
