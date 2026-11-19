@@ -116,7 +116,8 @@ let
       #   .sandbox/.cache/opencode,
       #   .sandbox/.config/nix, .sandbox/.local/state/nix,
       #   .sandbox/.cache/nix           bound writable under $HOME
-      #   .sandbox/.emacs.d/.local/cache bound writable at ~/.emacs.d/.local/cache
+      #   .sandbox/.emacs.d/.local/{cache,etc,state}  bound writable at the same
+      #                                 places under ~/.emacs.d/.local
       #                                 (the rest of ~/.emacs.d is read-only)
       #   .sandbox/.config/git-credentials  bound at ~/.config/git-credentials (git's
       #                                 store helper keeps its file here)
@@ -154,6 +155,8 @@ let
         "$sandbox_dir/.local/state/nix" \
         "$sandbox_dir/.cache/nix" \
         "$sandbox_dir/.emacs.d/.local/cache" \
+        "$sandbox_dir/.emacs.d/.local/etc" \
+        "$sandbox_dir/.emacs.d/.local/state" \
         "$sandbox_dir/.config/git-credentials" \
         "$sandbox_dir/.config/eca" \
         "$sandbox_dir/.cache/eca"
@@ -328,6 +331,8 @@ let
         --bind "$sandbox_dir/.local/state/nix" "$HOME/.local/state/nix"
         --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
         --bind "$sandbox_dir/.emacs.d/.local/cache" "$HOME/.emacs.d/.local/cache"
+        --bind "$sandbox_dir/.emacs.d/.local/etc" "$HOME/.emacs.d/.local/etc"
+        --bind "$sandbox_dir/.emacs.d/.local/state" "$HOME/.emacs.d/.local/state"
         --bind "$sandbox_dir/.config/git-credentials" "$HOME/.config/git-credentials"
         --bind "$sandbox_dir/.config/eca" "$HOME/.config/eca"
         --bind "$sandbox_dir/.cache/eca" "$HOME/.cache/eca"
