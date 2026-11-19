@@ -29,8 +29,10 @@ shell.nix
   .config/nix/              Nix client config, bound under $HOME in the sandbox
   .local/state/nix/         Nix profiles, bound under $HOME in the sandbox
   .cache/nix/               Nix evaluation and download caches, bound under $HOME
-  .emacs.d/.local/cache/    Emacs (Doom) cache, bound at ~/.emacs.d/.local/cache
-  .emacs.d/.local/etc/      Emacs (Doom) etc, bound at ~/.emacs.d/.local/etc
+  .emacs.d/.local/cache/    Emacs (Doom) cache, bound at ~/.emacs.d/.local/cache;
+                            starts empty (cache/eln is read-only from the host)
+  .emacs.d/.local/etc/      Emacs (Doom) data, bound at ~/.emacs.d/.local/etc;
+                            starts empty (etc/@ is read-only from the host)
   .emacs.d/.local/state/    Emacs (Doom) state, bound at ~/.emacs.d/.local/state
   .config/git-credentials/  Git's credential store (HTTPS logins), bound under $HOME
   .config/eca/             ECA config, bound under $HOME in the sandbox
@@ -49,7 +51,7 @@ shell.nix
 | `~/.gitconfig`, `~/.config/git` | read-only |
 | `~/.config/git-credentials` | read/write, backed by `.sandbox/.config/git-credentials` (HTTPS logins only) |
 | `~/.config/eca`, `~/.cache/eca` | read/write, backed by `.sandbox/.config/eca` and `.sandbox/.cache/eca` |
-| `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/{cache,etc,state}`, which are read/write and backed by `.sandbox/.emacs.d/.local/...` |
+| `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/{cache,etc,state}`, which are read/write and backed by `.sandbox/.emacs.d/.local/...`. They start empty, so workspaces, session files and logs are separate from the host. Two directories inside them come from the host read-only: `.local/etc/@` (Doom's profile init) and `.local/cache/eln` (native-compiled Emacs Lisp) |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.gitrepos`, `.sandbox` itself | not visible |
@@ -270,10 +272,11 @@ Liberation and JetBrains Mono Nerd Font), and
 - Most of your host configuration is not available. `~/.emacs.d` and `~/.doom.d` are
   bound read-only, so Emacs can read its configuration, but the agent can read it too,
   so check them for tokens or credentials. Emacs can write only to
-  `~/.emacs.d/.local/{cache,etc,state}` (kept in `.sandbox`), so whatever it writes
-  elsewhere outside the project directory is lost when the sandbox ends. These mount points
-  must exist on the host (Doom creates them), because bwrap cannot create them inside the
-  read-only bind.
+  `~/.emacs.d/.local/{cache,etc,state}` (kept in `.sandbox`, separate from the host's
+  copies, so workspaces and session history do not carry over), so whatever it writes
+  elsewhere outside the project directory is lost when the sandbox ends. Packages that
+  need to write native-compiled files to `cache/eln` cannot do so, because that directory
+  is read-only.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need something
   like nixGL to get GPU acceleration.
 

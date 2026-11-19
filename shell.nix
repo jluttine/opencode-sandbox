@@ -117,8 +117,10 @@ let
       #   .sandbox/.config/nix, .sandbox/.local/state/nix,
       #   .sandbox/.cache/nix           bound writable under $HOME
       #   .sandbox/.emacs.d/.local/{cache,etc,state}  bound writable at the same
-      #                                 places under ~/.emacs.d/.local
-      #                                 (the rest of ~/.emacs.d is read-only)
+      #                                 places under ~/.emacs.d/.local, starting empty.
+      #                                 Doom's profile init (etc/@) and native-compiled
+      #                                 files (cache/eln) are bound back read-only.
+      #                                 The rest of ~/.emacs.d is read-only.
       #   .sandbox/.config/git-credentials  bound at ~/.config/git-credentials (git's
       #                                 store helper keeps its file here)
       #   .sandbox/.config/eca, .sandbox/.cache/eca  bound writable under $HOME
@@ -154,8 +156,8 @@ let
         "$sandbox_dir/.config/nix" \
         "$sandbox_dir/.local/state/nix" \
         "$sandbox_dir/.cache/nix" \
-        "$sandbox_dir/.emacs.d/.local/cache" \
-        "$sandbox_dir/.emacs.d/.local/etc" \
+        "$sandbox_dir/.emacs.d/.local/cache/eln" \
+        "$sandbox_dir/.emacs.d/.local/etc/@" \
         "$sandbox_dir/.emacs.d/.local/state" \
         "$sandbox_dir/.config/git-credentials" \
         "$sandbox_dir/.config/eca" \
@@ -331,7 +333,9 @@ let
         --bind "$sandbox_dir/.local/state/nix" "$HOME/.local/state/nix"
         --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
         --bind "$sandbox_dir/.emacs.d/.local/cache" "$HOME/.emacs.d/.local/cache"
+        --ro-bind-try "$HOME/.emacs.d/.local/cache/eln" "$HOME/.emacs.d/.local/cache/eln"
         --bind "$sandbox_dir/.emacs.d/.local/etc" "$HOME/.emacs.d/.local/etc"
+        --ro-bind-try "$HOME/.emacs.d/.local/etc/@" "$HOME/.emacs.d/.local/etc/@"
         --bind "$sandbox_dir/.emacs.d/.local/state" "$HOME/.emacs.d/.local/state"
         --bind "$sandbox_dir/.config/git-credentials" "$HOME/.config/git-credentials"
         --bind "$sandbox_dir/.config/eca" "$HOME/.config/eca"
