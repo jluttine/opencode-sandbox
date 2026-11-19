@@ -33,6 +33,20 @@ let
     coreutils
     findutils
     diffutils
+    gnutar
+    xz
+    bzip2
+    unzip
+    zip
+    patch
+    file
+    jq
+    tree
+    xxd
+    hexdump
+    sqlite
+    shellcheck
+    binutils
     gnugrep
     gnused
     gawk
