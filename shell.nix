@@ -60,6 +60,7 @@ let
     procps
     which
     nix
+    nix-direnv
     opencode
     opencode-desktop
     # emacs-pgtk is the Wayland-native Emacs
