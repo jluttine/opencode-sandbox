@@ -31,6 +31,7 @@ shell-sandbox.nix           optional example, see "Installing tools inside the s
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `$HOME` | read/write, backed by `.sandbox/home`. The host's real home directory is not visible |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
+| `/etc/direnv`, if it exists (`DIRENV_CONFIG` points at it) | read-only |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.sandbox` itself | not visible |
 

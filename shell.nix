@@ -205,6 +205,18 @@ let
         --ro-bind "${toString pkgs.path}" "${toString pkgs.path}"
       )
 
+      # The host's direnv configuration (direnv.toml, direnvrc, and the
+      # nix-direnv setup that NixOS's programs.direnv writes there), so that
+      # direnv behaves the same inside the sandbox. NixOS points direnv at it
+      # with DIRENV_CONFIG; without that variable, direnv would read
+      # ~/.config/direnv in the sandbox's home instead.
+      if [ -d /etc/direnv ]; then
+        args+=(
+          --ro-bind /etc/direnv /etc/direnv
+          --setenv DIRENV_CONFIG /etc/direnv
+        )
+      fi
+
       # A new session stops the sandbox from injecting keystrokes into the host
       # terminal (TIOCSTI), but it also removes Ctrl-C and job control from an
       # interactive shell. Only use it when the kernel still allows TIOCSTI.
