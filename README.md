@@ -39,8 +39,10 @@ Other properties:
 - All namespaces are unshared except the network, which opencode needs for LLM
   APIs.
 - The environment is cleared. Only a short allowlist is passed through
-  (terminal variables, locale, proxy variables and common API keys such as
-  `ANTHROPIC_API_KEY`). Edit `passthroughVars` in `shell.nix` to change it.
+  (terminal variables, locale and proxy variables). API keys and
+  `OPENCODE_CONFIG` are not passed through; give opencode its credentials
+  inside the sandbox (its login is kept in `.sandbox/home`). Edit
+  `passthroughVars` in `shell.nix` to change the list.
 - `shell.nix` only sets up what needs the host (the Nix daemon, D-Bus, the
   Wayland socket, GPU devices, `/etc` files). Programs are installed inside the
   sandbox, see "Installing tools inside the sandbox".
@@ -423,8 +425,8 @@ loopback.
 
 - **bubblewrap is not a virtual machine.** It shares the host kernel, so a
   kernel bug is an escape.
-- **The network is open and API keys are in the environment.** A misbehaving
-  agent can send project files and the keys anywhere. Restricting the network
+- **The network is open.** A misbehaving agent can send project files, and any
+  credentials stored in `.sandbox/home`, anywhere. Restricting the network
   would need a separate network namespace plus a filtering proxy, which this
   setup does not have.
 - **The Nix daemon is reachable from the sandbox.** The checks above refuse to
