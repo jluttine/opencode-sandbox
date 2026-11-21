@@ -25,70 +25,15 @@ let
   '';
 
   # Tools that are visible inside the sandbox (its PATH contains only these).
+  # Anything else is installed inside the sandbox with nix-shell.
   sandboxTools = with pkgs; [
+    nix
     bash
     coreutils
-    findutils
-    diffutils
-    gnutar
-    xz
-    bzip2
-    unzip
-    zip
-    patch
-    file
-    jq
-    tree
-    xxd
-    hexdump
-    sqlite
-    shellcheck
-    binutils
-    gnugrep
-    gnused
-    gawk
-    git
-    gnupg
-    pinentry-curses
-    ripgrep
-    curl
-    croc
-    eca
-    gzip
-    less
-    man
-    procps
-    which
-    nix
-    nix-direnv
-    opencode
-    opencode-desktop
-    # emacs-pgtk is the Wayland-native Emacs
-    emacs-pgtk
-    python3
-    chromium
+    direnv
   ];
 
   sandboxPath = pkgs.lib.makeBinPath sandboxTools;
-
-  # Man pages live in share/man of the package or in its separate man output.
-  manPath = pkgs.lib.makeSearchPath "share/man" (map (p: p.man or p) sandboxTools);
-
-  # Fonts for GUI programs, so that the host's /etc/fonts is not needed.
-  fontsConf = pkgs.makeFontsConf {
-    fontDirectories = [
-      pkgs.dejavu_fonts
-      pkgs.liberation_ttf
-      pkgs.nerd-fonts.jetbrains-mono
-    ];
-  };
-
-  # gpg-agent looks for pinentry in its libexec directory, not in PATH. A
-  # system-wide config points it at the pinentry from the sandbox's PATH; a
-  # user config in ~/.gnupg can still override this.
-  gpgAgentConf = pkgs.writeText "gpg-agent.conf" ''
-    pinentry-program ${pkgs.pinentry-curses}/bin/pinentry
-  '';
 
   # Environment variables passed through from the host if they are set.
   passthroughVars = [
@@ -221,13 +166,10 @@ let
         --setenv USER "''${USER:-user}"
         --setenv PATH "${sandboxPath}"
         --setenv PS1 '\[\e[33m\](sandbox) \w > \[\e[0m\]'
+        # keep the prompt above inside nix-shell too
+        --setenv NIX_SHELL_PRESERVE_PROMPT 1
         --setenv SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
         --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-        # less and other curses programs need the terminfo database, which
-        # lives in the Nix store instead of the sandbox's /etc or /usr/share.
-        --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
-        # Man pages for the tools in PATH (they live in the Nix store)
-        --setenv MANPATH "${manPath}"
 
         --unshare-all
         --share-net            # opencode needs network access for LLM APIs
@@ -264,9 +206,6 @@ let
         --ro-bind-try /etc/group /etc/group
         --ro-bind-try /etc/ssl /etc/ssl
         --ro-bind-try /etc/static/ssl /etc/static/ssl
-
-        # GnuPG pinentry default (read-only; ~/.gnupg/gpg-agent.conf overrides)
-        --ro-bind ${gpgAgentConf} /etc/gnupg/gpg-agent.conf
 
         # Nixpkgs
         --setenv NIX_PATH "nixpkgs=${toString pkgs.path}"
@@ -343,8 +282,7 @@ let
           --ro-bind-try /sys/devices /sys/devices
           --ro-bind-try /run/opengl-driver /run/opengl-driver
 
-          # Fonts, and no dconf / accessibility D-Bus inside the sandbox
-          --setenv FONTCONFIG_FILE ${fontsConf}
+          # No dconf / accessibility D-Bus inside the sandbox
           --setenv GSETTINGS_BACKEND memory
           --setenv NO_AT_BRIDGE 1
           --setenv NIXOS_OZONE_WL 1
@@ -402,9 +340,11 @@ in
 pkgs.mkShell {
   name = "opencode-sandbox";
 
-  packages = [ sandbox ];
+  # direnv and nix-direnv stay on the host, so that this directory's
+  # environment (and `sandbox`) can be loaded with `use nix` in .envrc.
+  packages = [ sandbox pkgs.direnv pkgs.nix-direnv ];
 
   shellHook = ''
-    echo "Run 'sandbox' for a sandboxed bash, or 'sandbox opencode' / 'sandbox emacs' to start a program in it."
+    echo "Run 'sandbox' for a sandboxed shell, or 'sandbox CMD' to run a command in it."
   '';
 }

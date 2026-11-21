@@ -15,7 +15,8 @@ Everything is relative to the directory that contains `shell.nix` (the *project
 directory*):
 
 ```
-shell.nix
+shell.nix                   host side: the `sandbox` command, direnv, nix-direnv
+shell-sandbox.nix           optional example, see "Installing tools inside the sandbox"
 .envrc                      optional, e.g. `use nix` for direnv
 .sandbox/                   mode 000 on the host; everything the sandbox can write
   projects/                 one directory per project;
@@ -40,13 +41,11 @@ Other properties:
 - The environment is cleared. Only a short allowlist is passed through
   (terminal variables, locale, proxy variables and common API keys such as
   `ANTHROPIC_API_KEY`). Edit `passthroughVars` in `shell.nix` to change it.
-- `PATH` contains only the packages listed in `sandboxTools`: shell basics,
-  archive tools (tar, gzip, xz, bzip2, zip, unzip), diffutils (`cmp`, `diff`),
-  patch, file, tree, xxd, hexdump, jq, sqlite3, shellcheck, binutils (`readelf`,
-  `objdump`), git, GnuPG with a curses pinentry, ripgrep, curl, croc, eca, less,
-  man, procps, Nix, nix-direnv, opencode, opencode-desktop, Emacs, Python 3 and
-  Chromium. Their man pages and the terminfo database from the Nix store are
-  made available through `MANPATH` and `TERMINFO_DIRS`.
+- `shell.nix` only sets up what needs the host (the Nix daemon, D-Bus, the
+  Wayland socket, GPU devices, `/etc` files). Programs are installed inside the
+  sandbox, see "Installing tools inside the sandbox".
+- `PATH` contains only the packages listed in `sandboxTools` in `shell.nix`:
+  `nix`, `bash`, `coreutils` and `direnv`. `nix-shell` adds the rest.
 - The project directory path exists inside the sandbox, but it is
   `.sandbox/projects` mounted there, so the sandbox sees the same absolute path
   as the host without seeing anything else in it. Only this directory and
@@ -66,6 +65,25 @@ Other properties:
 - If the project directory is inside your home directory, which is the usual
   case, bwrap creates its path as empty directories inside `.sandbox/home`.
 
+## Installing tools inside the sandbox
+
+The sandbox starts with only `nix`, `bash`, `coreutils` and `direnv`. Install everything
+else inside it with `nix-shell`, using a file that you put in `.sandbox/home`
+or `.sandbox/projects` (run `chmod 700 .sandbox` to copy it in). The repository
+has an example, `shell-sandbox.nix`, with git, GnuPG and pinentry, ripgrep,
+opencode, opencode-desktop, Emacs, Chromium, fonts, man pages and the terminfo
+database:
+
+```sh
+sandbox
+nix-shell ~/shell-sandbox.nix          # or: sandbox nix-shell ~/shell-sandbox.nix --run emacs
+```
+
+`shell.nix` does not know about this file, and the agent can change the copy
+inside the sandbox, so do not run it on the host. nixpkgs is evaluated on each
+start, and unfree packages must be allowed in the file because the sandbox does
+not see your host's nixpkgs configuration.
+
 ## Usage
 
 Enter the shell (or let direnv do it):
@@ -74,11 +92,12 @@ Enter the shell (or let direnv do it):
 nix-shell
 ```
 
-It provides one command:
+It provides `direnv` and `nix-direnv` (add `use nix` to `.envrc`, and run
+`direnv allow` on the host) and one more command:
 
 - `sandbox` starts a sandboxed bash. `sandbox CMD ARGS...` runs a command in
-  the sandbox, for example `sandbox opencode`, `sandbox emacs` or `sandbox
-  opencode-desktop`.
+  the sandbox, for example `sandbox nix-shell shell-sandbox.nix --run opencode`
+  once the tools are installed (see the previous section).
 
 ### Setting up a repository
 
@@ -186,9 +205,11 @@ Notes:
 - The key can be read and used by the agent. With an empty passphrase it can
   sign anything without you. With a passphrase, it can still sign while
   `gpg-agent` has the passphrase cached.
-- `gpg-agent` is pointed at the curses pinentry by a read-only
-  `/etc/gnupg/gpg-agent.conf` inside the sandbox. A `~/.gnupg/gpg-agent.conf`
-  in the sandbox's home (`.sandbox/home/.gnupg`) overrides it.
+- `gpg-agent` is pointed at the curses pinentry by `~/.gnupg/gpg-agent.conf`
+  in the sandbox's home (`.sandbox/home/.gnupg`). The example
+  `shell-sandbox.nix` writes it on start if the file is missing or still has its
+  first line `# managed by shell-sandbox.nix ...`. Without it, set
+  `pinentry-program` to the path of `pinentry` yourself.
 - `--new-session` takes away the controlling terminal, which pinentry needs. So
   when the command is started from a terminal, that session's pty is bound as
   `/dev/tty` and `GPG_TTY=/dev/tty` is set. The sandbox already holds this pty
@@ -292,8 +313,8 @@ Notes:
 
 ## Nix inside the sandbox
 
-`nix` is on the sandbox's `PATH`, so `nix-shell`, `nix-build` and friends work,
-and `NIX_PATH` is set to `nixpkgs=<the nixpkgs that this shell.nix uses>`,
+`nix` is on the sandbox's `PATH`, so
+`nix-shell`, `nix-build` and friends work, and `NIX_PATH` is set to `nixpkgs=<the nixpkgs that this shell.nix uses>`,
 which is also bound read-only in case it lives outside `/nix/store`. The
 sandbox has no store of its own: `/nix` is read-only, and Nix talks to the
 **host's Nix daemon** through `/nix/var/nix/daemon-socket/socket`, which is
@@ -391,7 +412,7 @@ To reduce the risk:
 - Strongest option: run a browser inside the sandbox too, so that the browser
   executing the page is also confined. Chromium is available as `sandbox
   chromium`. Firefox is not installed, but you could add `firefox` to
-  `sandboxTools` and keep its profile under `.sandbox`. Neither has been tested
+  `tools` in `shell-sandbox.nix` and keep its profile in `.sandbox/home`. Neither has been tested
   with a real site.
 
 The shared network works in both directions: any local process can reach a
@@ -427,7 +448,7 @@ loopback.
   700 .sandbox` and check that the directories listed above exist.
 - **`attribute 'opencode' / 'opencode-desktop' / 'emacs-pgtk' missing`** (or a
   font such as `nerd-fonts.jetbrains-mono`): your nixpkgs is too old or lacks
-  the package. They are all required, because `shell.nix` lists them without a
+  the package. They are all required, because the example `shell-sandbox.nix` lists them without a
   fallback.
 - **`Missing X server or $DISPLAY`** (Electron): the Wayland environment was
   not set up. Check inside the sandbox with `echo $WAYLAND_DISPLAY
