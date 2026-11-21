@@ -20,23 +20,7 @@ shell.nix
 .sandbox/                   mode 000 on the host; everything the sandbox can write
   projects/                 one directory per project;
                             appears as the project directory inside the sandbox
-  .gnupg/                   sandbox-only GnuPG home, bound at ~/.gnupg
-  .config/opencode/         opencode config, bound under $HOME in the sandbox
-  .local/share/opencode/    opencode state, bound under $HOME in the sandbox
-  .local/state/opencode/
-  .cache/opencode/
-  .config/ai.opencode.desktop/   opencode-desktop settings, bound under $HOME
-  .config/nix/              Nix client config, bound under $HOME in the sandbox
-  .local/state/nix/         Nix profiles, bound under $HOME in the sandbox
-  .cache/nix/               Nix evaluation and download caches, bound under $HOME
-  .emacs.d/.local/cache/    Emacs (Doom) cache, bound at ~/.emacs.d/.local/cache;
-                            starts empty (cache/eln is read-only from the host)
-  .emacs.d/.local/etc/      Emacs (Doom) data, bound at ~/.emacs.d/.local/etc;
-                            starts empty (etc/@ is read-only from the host)
-  .emacs.d/.local/state/    Emacs (Doom) state, bound at ~/.emacs.d/.local/state
-  .config/git-credentials/  Git's credential store (HTTPS logins), bound under $HOME
-  .config/eca/             ECA config, bound under $HOME in the sandbox
-  .cache/eca/              ECA cache, bound under $HOME in the sandbox
+  home/                     the sandbox's home directory, bound at $HOME
 ```
 
 ## What the sandbox sees
@@ -44,18 +28,10 @@ shell.nix
 | Path | Access in the sandbox |
 | --- | --- |
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
-| `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` | read/write, backed by `.sandbox/...` |
-| `~/.gnupg` | read/write, backed by `.sandbox/.gnupg` (sandbox keys only) |
-| `~/.config/ai.opencode.desktop` | read/write, backed by `.sandbox/.config/ai.opencode.desktop` |
-| `~/.config/nix`, `~/.local/state/nix`, `~/.cache/nix` | read/write, backed by `.sandbox/...` |
-| `~/.gitconfig`, `~/.config/git` | read-only |
-| `~/.config/git-credentials` | read/write, backed by `.sandbox/.config/git-credentials` (HTTPS logins only) |
-| `~/.config/eca`, `~/.cache/eca` | read/write, backed by `.sandbox/.config/eca` and `.sandbox/.cache/eca` |
-| `~/.emacs.d`, `~/.doom.d` | read-only, except `~/.emacs.d/.local/{cache,etc,state}`, which are read/write and backed by `.sandbox/.emacs.d/.local/...`. They start empty, so workspaces, session files and logs are separate from the host. Two directories inside them come from the host read-only: `.local/etc/@` (Doom's profile init) and `.local/cache/eln` (native-compiled Emacs Lisp) |
+| `$HOME` | read/write, backed by `.sandbox/home`. The host's real home directory is not visible |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.sandbox` itself | not visible |
-| the rest of `$HOME` | not visible (empty tmpfs) |
 
 Other properties:
 
@@ -73,16 +49,22 @@ Other properties:
   made available through `MANPATH` and `TERMINFO_DIRS`.
 - The project directory path exists inside the sandbox, but it is
   `.sandbox/projects` mounted there, so the sandbox sees the same absolute path
-  as the host without seeing anything else in it. Only the bind mounts above
-  are writable.
+  as the host without seeing anything else in it. Only this directory and
+  `$HOME` are writable.
 - On the host, `.sandbox` is set to mode `000` every time `sandbox` starts, so
   you cannot wander into it by accident.
-- opencode's config lives in `.sandbox/.config/opencode`, and the sandbox can
-  modify it. Your host `~/.config/opencode` is not used, so copy it in if you
-  want it: `chmod 700 .sandbox`, then copy it to `.sandbox/.config/opencode`.
-  Since opencode config can define MCP servers, plugins and commands, start
-  opencode only inside the sandbox, or it would run what the agent put there
-  with your full rights.
+- `$HOME` inside the sandbox is `.sandbox/home`, and it starts empty: none of
+  your host's dotfiles, configuration or credentials are available. Programs
+  create their configuration, caches and state there, and they persist between
+  sandbox runs. To bring something in (for example your opencode or Emacs
+  configuration), run `chmod 700 .sandbox` and copy it into `.sandbox/home`.
+  The agent can read and modify everything in it, so do not copy secrets that
+  it should not have, and do not run anything from it on the host. In
+  particular, opencode's config can define MCP servers, plugins and commands,
+  so start opencode only inside the sandbox, or it would run what the agent
+  put there with your full rights.
+- If the project directory is inside your home directory, which is the usual
+  case, bwrap creates its path as empty directories inside `.sandbox/home`.
 
 ## Usage
 
@@ -109,18 +91,26 @@ sandbox
 git clone https://github.com/you/myproject.git myproject
 ```
 
-### HTTPS credentials in the sandbox
+### Git configuration and HTTPS credentials in the sandbox
 
-The host's `~/.gitconfig` uses `git-credential-libsecret`, which talks to the
-desktop secret service over D-Bus. The sandbox has no such access, and it must
-not get it: the secret service would expose every secret in your keyring to the
-agent. So inside the sandbox git uses its own `store` helper, and the file is
-`.sandbox/.config/git-credentials/credentials`.
+The sandbox does not see the host's `~/.gitconfig`, and the host's credential
+helper (`git-credential-libsecret`) needs the desktop secret service over
+D-Bus, which the sandbox must not get: it would expose every secret in your
+keyring to the agent. So configure git once inside the sandbox. The settings
+are kept in `.sandbox/home`:
+
+```sh
+sandbox
+git config --global user.name "Your Name"
+git config --global user.email you@example.com
+git config --global credential.helper store
+```
 
 The first HTTPS push or fetch that needs a login asks for a username and
-password, and the entry is saved there for later runs. Use a token scoped to
-the one repository, not your account password. The agent can read this file, so
-a token there can be used by the agent too. Delete the file to forget the
+password, and the entry is saved in `~/.git-credentials` (that is,
+`.sandbox/home/.git-credentials`) for later runs. Use a token scoped to the
+one repository, not your account password. The agent can read this file, so a
+token there can be used by the agent too. Delete the file to forget the
 logins.
 
 ### Moving files between the host and the sandbox
@@ -164,10 +154,12 @@ not to your host clone.
 
 ### Commit signing in the sandbox
 
-The sandbox has its own GnuPG home at `.sandbox/.gnupg` (mounted as
-`~/.gnupg`), so it never sees the host's secret keys. Create a separate signing
-key inside the sandbox, using the same email as `git config user.email` so that
-the read-only host `~/.gitconfig` finds it:
+The sandbox has its own GnuPG home at `~/.gnupg`, which is
+`.sandbox/home/.gnupg`, so it never sees the host's secret keys. Create a
+separate signing key inside the sandbox, using the same name and email as in
+the git configuration there. The example takes them from the host's git
+configuration, so set the same values in the sandbox first (see the previous
+section):
 
 ```sh
 sandbox gpg --quick-generate-key \
@@ -182,6 +174,13 @@ with:
 sandbox gpg --armor --export > /path/to/project/sandbox-signing-key.asc
 ```
 
+Then tell git inside the sandbox to sign with the key:
+
+```sh
+sandbox git config --global user.signingkey <KEY ID>
+sandbox git config --global commit.gpgsign true
+```
+
 Notes:
 
 - The key can be read and used by the agent. With an empty passphrase it can
@@ -189,7 +188,7 @@ Notes:
   `gpg-agent` has the passphrase cached.
 - `gpg-agent` is pointed at the curses pinentry by a read-only
   `/etc/gnupg/gpg-agent.conf` inside the sandbox. A `~/.gnupg/gpg-agent.conf`
-  in `.sandbox/.gnupg` overrides it.
+  in the sandbox's home (`.sandbox/home/.gnupg`) overrides it.
 - `--new-session` takes away the controlling terminal, which pinentry needs. So
   when the command is started from a terminal, that session's pty is bound as
   `/dev/tty` and `GPG_TTY=/dev/tty` is set. The sandbox already holds this pty
@@ -243,19 +242,14 @@ session (SSH, headless) none of this is added.
 - Programs must be Wayland-native. Emacs is installed as `emacs-pgtk` for that
   reason. Chromium runs as `sandbox chromium`. It keeps its own sandbox, which
   works inside the bubblewrap sandbox, so it does not need `--no-sandbox`. Its
-  profile is in the tmpfs `$HOME`, so logins and history are lost when the
-  sandbox ends.
+  profile is in `$HOME`, so logins and history stay in `.sandbox/home`.
 - There is no audio, and no D-Bus session bus except the filtered one described
   under "System theme" below. Chromium-based programs print warnings about
   blocked D-Bus calls (notifications and the like), which can be ignored.
-- Most of your host configuration is not available. `~/.emacs.d` and
-  `~/.doom.d` are bound read-only, so Emacs can read its configuration, but the
-  agent can read it too, so check them for tokens or credentials. Emacs can
-  write only to `~/.emacs.d/.local/{cache,etc,state}` (kept in `.sandbox`,
-  separate from the host's copies, so workspaces and session history do not
-  carry over), so whatever it writes elsewhere outside the project directory is
-  lost when the sandbox ends. Packages that need to write native-compiled files
-  to `cache/eln` cannot do so, because that directory is read-only.
+- None of your host configuration is available, including `~/.emacs.d` and
+  `~/.doom.d`. Copy what Emacs needs into `.sandbox/home` (the agent can read
+  it, so check it for tokens or credentials). Emacs then writes its caches,
+  packages and state there, and they persist between runs.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need
   something like nixGL to get GPU acceleration.
 
@@ -304,9 +298,9 @@ which is also bound read-only in case it lives outside `/nix/store`. The
 sandbox has no store of its own: `/nix` is read-only, and Nix talks to the
 **host's Nix daemon** through `/nix/var/nix/daemon-socket/socket`, which is
 reachable because `/nix` is bound. Nix's per-user state (caches, profiles,
-config) lives under `.sandbox`, not in your real home directory. Keeping it
-there also stops the sandbox from poisoning the caches that your own `nix`
-uses.
+config) lives in the sandbox's home, `.sandbox/home`, not in your real home
+directory. Keeping it there also stops the sandbox from poisoning the caches
+that your own `nix` uses.
 
 This needs care. The daemon identifies a client by its uid, and the sandbox has
 your uid. If you are a *trusted user* of the daemon (listed in `trusted-users`,

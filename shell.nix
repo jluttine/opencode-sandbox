@@ -120,26 +120,12 @@ let
       #
       # Everything the sandbox can write lives in ./.sandbox, which has mode
       # 000 on the host so that it cannot be entered by accident:
-      #   .sandbox/projects             bound writable at the project directory
-      #                                 itself (the directory of this
-      #                                 shell.nix); one directory per project
-      #                                 no listing needed
-      #   .sandbox/.config/opencode,
-      #   .sandbox/.local/share/opencode, .sandbox/.local/state/opencode,
-      #   .sandbox/.cache/opencode,
-      #   .sandbox/.config/nix, .sandbox/.local/state/nix,
-      #   .sandbox/.cache/nix           bound writable under $HOME
-      #   .sandbox/.emacs.d/.local/{cache,etc,state}  bound writable at the
-      #                                 same places under ~/.emacs.d/.local,
-      #                                 starting empty.
-      #                                 Doom's profile init (etc/@) and
-      #                                 native-compiled files (cache/eln) are
-      #                                 bound back read-only.
-      #                                 The rest of ~/.emacs.d is read-only.
-      #   .sandbox/.config/git-credentials  bound at
-      #                                 ~/.config/git-credentials (git's store
-      #                                 helper keeps its file here)
-      #   .sandbox/.config/eca, .sandbox/.cache/eca  bound writable under $HOME
+      #   .sandbox/projects  bound writable at the project directory itself
+      #                      (the directory of this shell.nix); one directory
+      #                      per project, no listing needed
+      #   .sandbox/home      bound writable as $HOME. Every program keeps its
+      #                      configuration, caches and state there, and none
+      #                      of the host's real home directory is visible.
       # So inside the sandbox the project directory contains only what is in
       # .sandbox/projects; shell.nix, .envrc, ... are not visible.
       #
@@ -161,22 +147,7 @@ let
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
       ${pkgs.coreutils}/bin/mkdir -p \
         "$sandbox_dir/projects" \
-        "$sandbox_dir/.gnupg" \
-        "$sandbox_dir/.config/opencode" \
-        "$sandbox_dir/.config/ai.opencode.desktop" \
-        "$sandbox_dir/.local/share/opencode" \
-        "$sandbox_dir/.local/state/opencode" \
-        "$sandbox_dir/.cache/opencode" \
-        "$sandbox_dir/.config/nix" \
-        "$sandbox_dir/.local/state/nix" \
-        "$sandbox_dir/.cache/nix" \
-        "$sandbox_dir/.emacs.d/.local/cache/eln" \
-        "$sandbox_dir/.emacs.d/.local/etc/@" \
-        "$sandbox_dir/.emacs.d/.local/state" \
-        "$sandbox_dir/.config/git-credentials" \
-        "$sandbox_dir/.config/eca" \
-        "$sandbox_dir/.cache/eca"
-      ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/.gnupg"
+        "$sandbox_dir/home"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
       # Nix inside the sandbox talks to the host's Nix daemon through its
@@ -257,18 +228,6 @@ let
         --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
         # Man pages for the tools in PATH (they live in the Nix store)
         --setenv MANPATH "${manPath}"
-        # A separate GnuPG home lives in .sandbox/.gnupg, so the sandbox never
-        # sees the host's secret keys. Pinentry can use the sandbox terminal.
-        --setenv GNUPGHOME "$HOME/.gnupg"
-        # Git over HTTPS. The host's credential helper (libsecret) needs the
-        # desktop secret service, which the sandbox cannot reach, so use git's
-        # own store helper with a file in .sandbox. The empty first entry
-        # clears the helper list from the host's ~/.gitconfig.
-        --setenv GIT_CONFIG_COUNT 2
-        --setenv GIT_CONFIG_KEY_0 credential.helper
-        --setenv GIT_CONFIG_VALUE_0 ""
-        --setenv GIT_CONFIG_KEY_1 credential.helper
-        --setenv GIT_CONFIG_VALUE_1 "store --file $HOME/.config/git-credentials/credentials"
 
         --unshare-all
         --share-net            # opencode needs network access for LLM APIs
@@ -278,7 +237,11 @@ let
         --proc /proc
         --dev /dev
         --tmpfs /tmp
-        --tmpfs "$HOME"
+        # The writable home directory. .sandbox/home is bound here, so all
+        # programs keep their configuration, caches and state in it. The mount
+        # points that bwrap creates below $HOME (such as the project directory,
+        # if it is inside $HOME) appear in .sandbox/home as empty directories.
+        --bind "$sandbox_dir/home" "$HOME"
         --ro-bind /nix /nix
 
         # opencode extracts a helper program (opencode-pty) at runtime. It is
@@ -305,14 +268,6 @@ let
         # GnuPG pinentry default (read-only; ~/.gnupg/gpg-agent.conf overrides)
         --ro-bind ${gpgAgentConf} /etc/gnupg/gpg-agent.conf
 
-        # Git identity (read-only)
-        --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig"
-        --ro-bind-try "$HOME/.config/git" "$HOME/.config/git"
-
-        # Emacs and Doom configuration (read-only)
-        --ro-bind-try "$HOME/.emacs.d" "$HOME/.emacs.d"
-        --ro-bind-try "$HOME/.doom.d" "$HOME/.doom.d"
-
         # Nixpkgs
         --setenv NIX_PATH "nixpkgs=${toString pkgs.path}"
         --ro-bind "${toString pkgs.path}" "${toString pkgs.path}"
@@ -334,31 +289,14 @@ let
         args+=(--dev-bind "$gpg_tty" /dev/tty)
       fi
 
-      # The only writable locations are these binds. .sandbox itself is not
-      # visible inside the sandbox: its subdirectories are mounted at their
-      # final places, and the project directory is replaced by
-      # .sandbox/projects. The sources are resolved by bwrap itself while it
-      # sets up the sandbox, so the host-side mode 000 of .sandbox does not get
-      # in the way.
+      # The only other writable location is the project directory, which is
+      # replaced by .sandbox/projects. .sandbox itself is not visible inside
+      # the sandbox. The sources are resolved by bwrap itself while it sets up
+      # the sandbox, so the host-side mode 000 of .sandbox does not get in the
+      # way. This must come after the bind of $HOME above, because the project
+      # directory is usually inside it.
       args+=(
         --bind "$sandbox_dir/projects" "$project_dir"
-        --bind "$sandbox_dir/.gnupg" "$HOME/.gnupg"
-        --bind "$sandbox_dir/.config/opencode" "$HOME/.config/opencode"
-        --bind "$sandbox_dir/.config/ai.opencode.desktop" "$HOME/.config/ai.opencode.desktop"
-        --bind "$sandbox_dir/.local/share/opencode" "$HOME/.local/share/opencode"
-        --bind "$sandbox_dir/.local/state/opencode" "$HOME/.local/state/opencode"
-        --bind "$sandbox_dir/.cache/opencode" "$HOME/.cache/opencode"
-        --bind "$sandbox_dir/.config/nix" "$HOME/.config/nix"
-        --bind "$sandbox_dir/.local/state/nix" "$HOME/.local/state/nix"
-        --bind "$sandbox_dir/.cache/nix" "$HOME/.cache/nix"
-        --bind "$sandbox_dir/.emacs.d/.local/cache" "$HOME/.emacs.d/.local/cache"
-        --ro-bind-try "$HOME/.emacs.d/.local/cache/eln" "$HOME/.emacs.d/.local/cache/eln"
-        --bind "$sandbox_dir/.emacs.d/.local/etc" "$HOME/.emacs.d/.local/etc"
-        --ro-bind-try "$HOME/.emacs.d/.local/etc/@" "$HOME/.emacs.d/.local/etc/@"
-        --bind "$sandbox_dir/.emacs.d/.local/state" "$HOME/.emacs.d/.local/state"
-        --bind "$sandbox_dir/.config/git-credentials" "$HOME/.config/git-credentials"
-        --bind "$sandbox_dir/.config/eca" "$HOME/.config/eca"
-        --bind "$sandbox_dir/.cache/eca" "$HOME/.cache/eca"
         --chdir "$project_dir"
       )
 
