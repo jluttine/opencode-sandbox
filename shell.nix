@@ -24,16 +24,27 @@ let
     }
   '';
 
-  # Tools that are visible inside the sandbox (its PATH contains only these).
-  # Anything else is installed inside the sandbox with nix-shell.
+  # Tools that are visible inside the sandbox (its PATH contains only these
+  # and the sandbox's own Nix profile, see below). Anything else is set up
+  # inside the sandbox, with nix-shell, home-manager, etc.
   sandboxTools = with pkgs; [
     nix
     bash
     coreutils
-    direnv
   ];
 
-  sandboxPath = pkgs.lib.makeBinPath sandboxTools;
+  # One directory with links to all of their outputs, so that PATH has a single
+  # entry instead of one per package. Man pages are often in a separate output,
+  # hence extraOutputsToInstall.
+  sandboxEnv = pkgs.buildEnv {
+    name = "sandbox-tools";
+    paths = sandboxTools;
+    extraOutputsToInstall = [ "man" ];
+  };
+
+  # Profile directories of the sandbox's own Nix profile (in .sandbox/home).
+  # Written as shell code, expanded by the `sandbox` script.
+  sandboxProfileBins = "$HOME/.local/state/nix/profiles/profile/bin:$HOME/.nix-profile/bin";
 
   # Environment variables passed through from the host if they are set.
   passthroughVars = [
@@ -54,7 +65,9 @@ let
     text = ''
       # Usage: sandbox            interactive sandboxed bash
       #        sandbox CMD ARGS   run CMD inside the sandbox, e.g.
-      #                           `sandbox opencode` or `sandbox emacs`
+      #                           `sandbox nix-shell -p git` or, once it is
+      #                           installed in the sandbox's home environment,
+      #                           `sandbox opencode`
       #
       # Everything the sandbox can write lives in ./.sandbox, which has mode
       # 000 on the host so that it cannot be entered by accident:
@@ -157,7 +170,15 @@ let
         --clearenv
         --setenv HOME "$HOME"
         --setenv USER "''${USER:-user}"
-        --setenv PATH "${sandboxPath}"
+        # The pinned tools come first. The two profile directories are the
+        # sandbox's own (in .sandbox/home): where `nix profile install` and
+        # `nix-env -i` run inside the sandbox put programs. The host's profiles
+        # are not added.
+        --setenv PATH "${sandboxEnv}/bin:${sandboxProfileBins}"
+        # Curses programs (less, Emacs in a terminal, ...) need the terminfo
+        # database, which lives in the Nix store instead of the sandbox's /etc
+        # or /usr/share.
+        --setenv TERMINFO_DIRS "${pkgs.ncurses}/share/terminfo"
         --setenv PS1 '\[\e[33m\](sandbox) \w > \[\e[0m\]'
         # keep the prompt above inside nix-shell too
         --setenv NIX_SHELL_PRESERVE_PROMPT 1
@@ -165,23 +186,28 @@ let
         --setenv NIX_SSL_CERT_FILE "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
 
         --unshare-all
-        --share-net            # opencode needs network access for LLM APIs
+        --share-net
         --die-with-parent
 
         # Minimal filesystem
         --proc /proc
         --dev /dev
         --tmpfs /tmp
+        --ro-bind /nix /nix
         # The writable home directory. .sandbox/home is bound here, so all
         # programs keep their configuration, caches and state in it. The mount
         # points that bwrap creates below $HOME (such as the project directory,
         # if it is inside $HOME) appear in .sandbox/home as empty directories.
         --bind "$sandbox_dir/home" "$HOME"
-        --ro-bind /nix /nix
+        # The theme file that the host updates, so that Emacs in the sandbox
+        # follows the host's theme (read-only; must come after the bind of
+        # $HOME)
+        --ro-bind-try "$HOME/.emacs.d/themes/noctalia-theme.el" "$HOME/.emacs.d/themes/noctalia-theme.el"
 
-        # opencode extracts a helper program (opencode-pty) at runtime. It is
-        # dynamically linked and asks for the conventional loader path, which
-        # does not exist on NixOS, so point it at the Nix glibc loader.
+        # Workaround: opencode extracts a helper program (opencode-pty) at
+        # runtime. It is dynamically linked and asks for the conventional loader
+        # path, which does not exist on NixOS, so point it at the Nix glibc
+        # loader.
         --dir /lib64
         --symlink ${pkgs.glibc}/lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2
 
@@ -191,7 +217,7 @@ let
         --symlink ${pkgs.bash}/bin/sh /bin/sh
         --symlink ${pkgs.coreutils}/bin/env /usr/bin/env
 
-        # Name resolution, users and TLS
+        # Name resolution, users, TLS and fonts
         --ro-bind-try /etc/resolv.conf /etc/resolv.conf
         --ro-bind-try /etc/hosts /etc/hosts
         --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
@@ -199,23 +225,13 @@ let
         --ro-bind-try /etc/group /etc/group
         --ro-bind-try /etc/ssl /etc/ssl
         --ro-bind-try /etc/static/ssl /etc/static/ssl
+        --ro-bind-try /etc/fonts /etc/fonts
 
         # Nixpkgs
-        --setenv NIX_PATH "nixpkgs=${toString pkgs.path}"
+        # home-manager is looked up as <home-manager/...>
+        --setenv NIX_PATH "nixpkgs=${toString pkgs.path}:home-manager=${pkgs.home-manager.src}"
         --ro-bind "${toString pkgs.path}" "${toString pkgs.path}"
       )
-
-      # The host's direnv configuration (direnv.toml, direnvrc, and the
-      # nix-direnv setup that NixOS's programs.direnv writes there), so that
-      # direnv behaves the same inside the sandbox. NixOS points direnv at it
-      # with DIRENV_CONFIG; without that variable, direnv would read
-      # ~/.config/direnv in the sandbox's home instead.
-      if [ -d /etc/direnv ]; then
-        args+=(
-          --ro-bind /etc/direnv /etc/direnv
-          --setenv DIRENV_CONFIG /etc/direnv
-        )
-      fi
 
       # A new session stops the sandbox from injecting keystrokes into the host
       # terminal (TIOCSTI), but it also removes Ctrl-C and job control from an
@@ -343,12 +359,8 @@ let
   };
 in
 pkgs.mkShell {
-  name = "opencode-sandbox";
-
-  # direnv and nix-direnv stay on the host, so that this directory's
-  # environment (and `sandbox`) can be loaded with `use nix` in .envrc.
-  packages = [ sandbox pkgs.direnv pkgs.nix-direnv ];
-
+  name = "sandbox";
+  packages = [ sandbox ];
   shellHook = ''
     echo "Run 'sandbox' for a sandboxed shell, or 'sandbox CMD' to run a command in it."
   '';

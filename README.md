@@ -15,8 +15,7 @@ Everything is relative to the directory that contains `shell.nix` (the *project
 directory*):
 
 ```
-shell.nix                   host side: the `sandbox` command, direnv, nix-direnv
-shell-sandbox.nix           optional example, see "Installing tools inside the sandbox"
+shell.nix                   the `sandbox` command
 .envrc                      optional, e.g. `use nix` for direnv
 .sandbox/                   mode 000 on the host; everything the sandbox can write
   projects/                 one directory per project;
@@ -31,8 +30,8 @@ shell-sandbox.nix           optional example, see "Installing tools inside the s
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `$HOME` | read/write, backed by `.sandbox/home`. The host's real home directory is not visible |
 | `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
-| `/etc/direnv`, if it exists (`DIRENV_CONFIG` points at it) | read-only |
-| `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), a few `/etc` files (DNS, TLS, users) | read-only |
+| `~/.emacs.d/themes/noctalia-theme.el`, if it exists | read-only, the host's file, so theme changes show up in the sandbox. If the host replaces the file instead of rewriting it, the sandbox keeps seeing the old one until it restarts |
+| `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), `/etc/fonts` and a few other `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.sandbox` itself | not visible |
 
 Other properties:
@@ -46,9 +45,12 @@ Other properties:
   `passthroughVars` in `shell.nix` to change the list.
 - `shell.nix` only sets up what needs the host (the Nix daemon, D-Bus, the
   Wayland socket, GPU devices, `/etc` files). Programs are installed inside the
-  sandbox, see "Installing tools inside the sandbox".
-- `PATH` contains only the packages listed in `sandboxTools` in `shell.nix`:
-  `nix`, `bash`, `coreutils` and `direnv`. `nix-shell` adds the rest.
+  sandbox, see "Setting up the sandbox's home environment".
+- `PATH` contains `nix`, `bash` and `coreutils` (the packages in `sandboxTools`
+  in `shell.nix`) and the sandbox's own Nix profile (`~/.nix-profile/bin`, in
+  `.sandbox/home`). The host's profiles are not on it. There is no `man`,
+  `less`, `git` or any other tool until you install it. `TERMINFO_DIRS` points
+  at the terminfo database in the Nix store, for curses programs.
 - The project directory path exists inside the sandbox, but it is
   `.sandbox/projects` mounted there, so the sandbox sees the same absolute path
   as the host without seeing anything else in it. Only this directory and
@@ -68,39 +70,62 @@ Other properties:
 - If the project directory is inside your home directory, which is the usual
   case, bwrap creates its path as empty directories inside `.sandbox/home`.
 
-## Installing tools inside the sandbox
+## Setting up the sandbox's home environment
 
-The sandbox starts with only `nix`, `bash`, `coreutils` and `direnv`. Install everything
-else inside it with `nix-shell`, using a file that you put in `.sandbox/home`
-or `.sandbox/projects` (run `chmod 700 .sandbox` to copy it in). The repository
-has an example, `shell-sandbox.nix`, with git, GnuPG and pinentry, ripgrep,
-opencode, opencode-desktop, Emacs, Chromium, fonts, man pages and the terminfo
-database:
+The sandbox starts with only `nix`, `bash` and `coreutils`, and an empty home
+directory. The recommended way to set up its home environment is to do it inside
+the sandbox, declaratively, with [home-manager](https://github.com/nix-community/home-manager)
+and/or [yadm](https://yadm.io). Everything it writes stays in `.sandbox/home`.
+Use a configuration for the sandbox only: the agent can read all of it, so it
+must not contain secrets, and the sandbox must not get your host's dotfiles
+wholesale.
+
+Use `nix-shell -p` to get the ad hoc tools that the setup itself needs. With
+home-manager (`NIX_PATH` in the sandbox contains `home-manager`, so its
+`<home-manager/...>` lookups work):
 
 ```sh
 sandbox
-nix-shell ~/shell-sandbox.nix          # or: sandbox nix-shell ~/shell-sandbox.nix --run emacs
+nix-shell -p git home-manager
+git clone https://github.com/you/sandbox-home.git ~/.config/home-manager
+home-manager switch
 ```
 
-`shell.nix` does not know about this file, and the agent can change the copy
-inside the sandbox, so do not run it on the host. nixpkgs is evaluated on each
-start, and unfree packages must be allowed in the file because the sandbox does
-not see your host's nixpkgs configuration.
+With yadm, which keeps dotfiles in a git repository:
+
+```sh
+sandbox
+nix-shell -p git yadm
+yadm clone https://github.com/you/sandbox-dotfiles.git
+```
+
+The two can be combined: yadm for the dotfiles, home-manager for the packages.
+What to install is up to you, for example git, gnupg with a curses pinentry,
+ripgrep, croc, opencode, opencode-desktop, `emacs-pgtk`, Chromium, `man` and
+`less`. Fonts come from the host, see "GUI programs". Other notes:
+
+- The sandbox does not see your host's nixpkgs configuration. Allow unfree
+  packages in the sandbox's own configuration (`nixpkgs.config.allowUnfree =
+  true;` in home-manager, or `~/.config/nixpkgs/config.nix`).
+- nixpkgs is evaluated from `NIX_PATH`, which points at the host's nixpkgs, so
+  the packages match what `shell.nix` uses.
+- Many sections below (git, croc, commit signing, GUI programs) use commands
+  such as `git` and `gpg`. They assume these are installed in the home
+  environment.
 
 ## Usage
 
-Enter the shell (or let direnv do it):
+Enter the shell (or let direnv do it, with `use nix` in `.envrc`):
 
 ```sh
 nix-shell
 ```
 
-It provides `direnv` and `nix-direnv` (add `use nix` to `.envrc`, and run
-`direnv allow` on the host) and one more command:
+It provides one command:
 
 - `sandbox` starts a sandboxed bash. `sandbox CMD ARGS...` runs a command in
-  the sandbox, for example `sandbox nix-shell shell-sandbox.nix --run opencode`
-  once the tools are installed (see the previous section).
+  the sandbox, for example `sandbox opencode` once opencode is installed in the
+  sandbox's home environment (see the previous section).
 
 ### Setting up a repository
 
@@ -139,8 +164,8 @@ logins.
 
 The sandbox cannot write outside its own directories, so files that need to
 leave it have to go through a channel. One option is
-[croc](https://github.com/schollz/croc), which is in the sandbox's `PATH`. It
-sends files over the internet, so both sides need a network connection, and the
+[croc](https://github.com/schollz/croc), which you can install in the
+sandbox's home environment. It sends files over the internet, so both sides need a network connection, and the
 transfer is encrypted with the code phrase. Its default relay is a public
 server, which relays the encrypted data.
 
@@ -208,11 +233,12 @@ Notes:
 - The key can be read and used by the agent. With an empty passphrase it can
   sign anything without you. With a passphrase, it can still sign while
   `gpg-agent` has the passphrase cached.
-- `gpg-agent` is pointed at the curses pinentry by `~/.gnupg/gpg-agent.conf`
-  in the sandbox's home (`.sandbox/home/.gnupg`). The example
-  `shell-sandbox.nix` writes it on start if the file is missing or still has its
-  first line `# managed by shell-sandbox.nix ...`. Without it, set
-  `pinentry-program` to the path of `pinentry` yourself.
+- `gpg-agent` has to be told to use the curses pinentry, because it looks for
+  pinentry in its own libexec directory and not in `PATH`. Set it in the
+  sandbox's home environment: `pinentry-program` in
+  `~/.gnupg/gpg-agent.conf` (`.sandbox/home/.gnupg`), or
+  `services.gpg-agent.pinentry.package = pkgs.pinentry-curses;` in
+  home-manager.
 - `--new-session` takes away the controlling terminal, which pinentry needs. So
   when the command is started from a terminal, that session's pty is bound as
   `/dev/tty` and `GPG_TTY=/dev/tty` is set. The sandbox already holds this pty
@@ -250,8 +276,7 @@ unsandboxed on the host. Fetch from the remote instead.
 
 GUI programs such as Emacs and opencode-desktop work through Wayland. When a
 Wayland socket exists on the host, the sandbox also gets that socket, the GPU
-devices (`/dev/dri`, `/sys`, `/run/opengl-driver`), a generated font
-configuration (DejaVu, Liberation and JetBrains Mono Nerd Font), and
+devices (`/dev/dri`, `/sys`, `/run/opengl-driver`) and
 `XDG_SESSION_TYPE=wayland` so that Electron picks Wayland. Without a Wayland
 session (SSH, headless) none of this is added.
 
@@ -263,17 +288,25 @@ session (SSH, headless) none of this is added.
   if your X server accepts local connections without a cookie (Xwayland often
   does by default). Closing that gap would require a separate network
   namespace.
-- Programs must be Wayland-native. Emacs is installed as `emacs-pgtk` for that
-  reason. Chromium runs as `sandbox chromium`. It keeps its own sandbox, which
+- Programs must be Wayland-native. Install Emacs as `emacs-pgtk` for that
+  reason. Chromium runs as `sandbox chromium` once installed. It keeps its own sandbox, which
   works inside the bubblewrap sandbox, so it does not need `--no-sandbox`. Its
   profile is in `$HOME`, so logins and history stay in `.sandbox/home`.
 - There is no audio, and no D-Bus session bus except the filtered one described
   under "System theme" below. Chromium-based programs print warnings about
   blocked D-Bus calls (notifications and the like), which can be ignored.
+- Fonts come from the host: `/etc/fonts` is bound read-only (also without
+  Wayland), and the font files are in `/nix/store`, which is visible anyway.
+  The font configuration may also list directories outside `/nix`, such as
+  `/run/current-system/sw/share/X11/fonts` on NixOS. Those are not bound. Check
+  with `fc-list` inside the sandbox, and add a read-only bind for the
+  directory in `shell.nix` if fonts are missing.
 - None of your host configuration is available, including `~/.emacs.d` and
-  `~/.doom.d`. Copy what Emacs needs into `.sandbox/home` (the agent can read
-  it, so check it for tokens or credentials). Emacs then writes its caches,
-  packages and state there, and they persist between runs.
+  `~/.doom.d`, except the theme file listed in the table above. Set Emacs up
+  through the sandbox's home environment, or copy what it needs into
+  `.sandbox/home` (the agent can read it, so check it for tokens or
+  credentials). Emacs then writes its caches, packages and state there, and
+  they persist between runs.
 - On non-NixOS systems, `/run/opengl-driver` does not exist. You will need
   something like nixGL to get GPU acceleration.
 
@@ -316,9 +349,10 @@ Notes:
 
 ## Nix inside the sandbox
 
-`nix` is on the sandbox's `PATH`, so
-`nix-shell`, `nix-build` and friends work, and `NIX_PATH` is set to `nixpkgs=<the nixpkgs that this shell.nix uses>`,
-which is also bound read-only in case it lives outside `/nix/store`. The
+`nix` is on the sandbox's `PATH`, so `nix-shell`, `nix-build` and friends work.
+`NIX_PATH` is set to `nixpkgs=<the nixpkgs that this shell.nix uses>` and
+`home-manager=<the home-manager source of that nixpkgs>`. The nixpkgs path is
+also bound read-only in case it lives outside `/nix/store`. The
 sandbox has no store of its own: `/nix` is read-only, and Nix talks to the
 **host's Nix daemon** through `/nix/var/nix/daemon-socket/socket`, which is
 reachable because `/nix` is bound. Nix's per-user state (caches, profiles,
@@ -413,10 +447,9 @@ To reduce the risk:
 - Deny every permission prompt from that profile and do not open downloaded
   files.
 - Strongest option: run a browser inside the sandbox too, so that the browser
-  executing the page is also confined. Chromium is available as `sandbox
-  chromium`. Firefox is not installed, but you could add `firefox` to
-  `tools` in `shell-sandbox.nix` and keep its profile in `.sandbox/home`. Neither has been tested
-  with a real site.
+  executing the page is also confined. Chromium or Firefox can be installed in
+  the sandbox's home environment (see above), and its profile stays in
+  `.sandbox/home`. Neither has been tested with a real site.
 
 The shared network works in both directions: any local process can reach a
 server in the sandbox, and the sandbox can reach every service on the host's
@@ -449,10 +482,12 @@ loopback.
 
 - **`bwrap: Can't find source path ...`**: a bind source is missing. Run `chmod
   700 .sandbox` and check that the directories listed above exist.
-- **`attribute 'opencode' / 'opencode-desktop' / 'emacs-pgtk' missing`** (or a
-  font such as `nerd-fonts.jetbrains-mono`): your nixpkgs is too old or lacks
-  the package. They are all required, because the example `shell-sandbox.nix` lists them without a
-  fallback.
+- **`file 'home-manager/...' was not found in the Nix search path`**: the
+  `home-manager` entry of `NIX_PATH` is missing or does not exist in your
+  nixpkgs (`pkgs.home-manager.src` in `shell.nix`). Check `echo $NIX_PATH`
+  inside the sandbox.
+- **No fonts or wrong fonts in a GUI program**: see the notes on fonts under
+  "GUI programs".
 - **`Missing X server or $DISPLAY`** (Electron): the Wayland environment was
   not set up. Check inside the sandbox with `echo $WAYLAND_DISPLAY
   $XDG_SESSION_TYPE` and `ls $XDG_RUNTIME_DIR`. As a stopgap, pass
