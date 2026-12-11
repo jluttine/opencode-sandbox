@@ -170,6 +170,7 @@ let
         --clearenv
         --setenv HOME "$HOME"
         --setenv USER "''${USER:-user}"
+        --setenv XDG_DATA_DIRS "$HOME/.nix-profile/share/"
         # The pinned tools come first. The two profile directories are the
         # sandbox's own (in .sandbox/home): where `nix profile install` and
         # `nix-env -i` run inside the sandbox put programs. The host's profiles
