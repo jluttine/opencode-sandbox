@@ -203,6 +203,7 @@ let
         # follows the host's theme (read-only; must come after the bind of
         # $HOME)
         --ro-bind-try "$HOME/.emacs.d/themes/noctalia-theme.el" "$HOME/.emacs.d/themes/noctalia-theme.el"
+        --ro-bind-try "$HOME/.config/zed/themes/noctalia.json" "$HOME/.config/zed/themes/noctalia.json"
 
         # Workaround: opencode extracts a helper program (opencode-pty) at
         # runtime. It is dynamically linked and asks for the conventional loader
