@@ -1,6 +1,12 @@
 { pkgs ? import <nixpkgs> { } }:
 
 let
+  # App ID that the sandbox presents to the host's portals, as if it were a
+  # Flatpak. The Secret portal has one key per app ID, and programs in the
+  # sandbox use it to encrypt their keyring in .sandbox/home/.local/share/
+  # keyrings. Changing the ID makes existing keyrings unreadable.
+  appId = "bwrap.sandbox.${ builtins.baseNameOf ./. }";
+
   # Test derivations that `sandbox` builds through the Nix daemon to check that
   # the daemon's build sandbox is on (see the checks in the script). Their
   # names contain the current time, so an old result in the store is never
@@ -273,16 +279,20 @@ let
         args+=(--setenv GPG_TTY /dev/tty)
       fi
 
-      # Stop the D-Bus proxy (see the GUI block below) and remove its directory
-      # when the sandbox ends.
+      # Stop the D-Bus proxy (see the GUI block below) and remove its
+      # directories when the sandbox ends.
       proxy_pid=""
       proxy_dir=""
+      instance_dir=""
       cleanup() {
         if [ -n "$proxy_pid" ]; then
           kill "$proxy_pid" 2>/dev/null || true
         fi
         if [ -n "$proxy_dir" ]; then
           ${pkgs.coreutils}/bin/rm -rf "$proxy_dir"
+        fi
+        if [ -n "$instance_dir" ]; then
+          ${pkgs.coreutils}/bin/rm -rf "$instance_dir"
         fi
       }
       trap cleanup EXIT
@@ -313,26 +323,55 @@ let
           --setenv XDG_SESSION_TYPE wayland
         )
 
-        # Let GUI programs read the light/dark preference ("system" theme). The
-        # sandbox never sees the real session bus, which would be an escape (it
-        # can start processes through the desktop). Instead, xdg-dbus-proxy
-        # runs on the host and only forwards read access to the portal's
-        # Settings interface (Read, ReadAll and the SettingChanged signal),
-        # plus Properties.Get, which Chromium uses to check the portal's
-        # version before reading the settings.  Everything else is invisible to
-        # the client. The portal's other interfaces (file chooser, screenshots,
-        # opening URLs, ...) stay unreachable as long as no rule for them is
-        # added here. The Settings interface also publishes other values such
-        # as font names and the accent colour, so the sandbox can read those
-        # too.
+        # Let GUI programs read the light/dark preference ("system" theme) and
+        # store credentials. The sandbox never sees the real session bus, which
+        # would be an escape (it can start processes through the desktop).
+        # Instead, xdg-dbus-proxy runs on the host and only forwards:
+        #   - read access to the portal's Settings interface (Read, ReadOne,
+        #     ReadAll and the SettingChanged signal). It also publishes values
+        #     such as font names and the accent colour, so the sandbox can read
+        #     those too.
+        #   - Secret.RetrieveSecret, which returns the key for appId only, and
+        #     the Request.Response signal that reports its result. The host's
+        #     keyring (org.freedesktop.secrets) stays unreachable.
+        #   - Properties.Get and GetAll, which clients use to check the
+        #     portal's version.
+        # Everything else is invisible to the client. The portal's other
+        # interfaces (file chooser, screenshots, opening URLs, ...) stay
+        # unreachable as long as no rule for them is added here.
+        #
+        # The portal learns the app ID from /.flatpak-info of the process that
+        # connects to it, which is the proxy, so the proxy gets a small bwrap of
+        # its own with that file. The sandbox gets the same file, which makes
+        # programs use the Secret portal. The portal also reads the sandbox's
+        # PID from .flatpak/<instance-id>/bwrapinfo.json (see --info-fd below).
         bus_addr="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime_dir/bus}"
         proxy_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-bus.XXXXXX")"
-        ${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy "$bus_addr" "$proxy_dir/bus" --filter \
-          --see=org.freedesktop.portal.Desktop \
-          --call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.Read@/org/freedesktop/portal/desktop \
-          --call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.ReadAll@/org/freedesktop/portal/desktop \
-          --call=org.freedesktop.portal.Desktop=org.freedesktop.DBus.Properties.Get@/org/freedesktop/portal/desktop \
-          --broadcast=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.SettingChanged@/org/freedesktop/portal/desktop \
+        # one instance directory per run, so that several sandboxes can run at
+        # the same time
+        ${pkgs.coreutils}/bin/mkdir -p "$runtime_dir/.flatpak"
+        instance_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/.flatpak/sandbox.XXXXXX")"
+        flatpak_info="$proxy_dir/flatpak-info"
+        printf '[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n\n[Context]\nshared=network;\n' \
+          ${pkgs.lib.escapeShellArg appId} "''${instance_dir##*/}" >"$flatpak_info"
+
+        portal=org.freedesktop.portal.Desktop
+        path=/org/freedesktop/portal/desktop
+        ${pkgs.bubblewrap}/bin/bwrap \
+          --die-with-parent \
+          --ro-bind /nix /nix \
+          --bind "$runtime_dir" "$runtime_dir" \
+          --ro-bind "$flatpak_info" /.flatpak-info \
+          -- ${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy "$bus_addr" "$proxy_dir/bus" --filter \
+          --see="$portal" \
+          --call="$portal=org.freedesktop.portal.Settings.Read@$path" \
+          --call="$portal=org.freedesktop.portal.Settings.ReadOne@$path" \
+          --call="$portal=org.freedesktop.portal.Settings.ReadAll@$path" \
+          --call="$portal=org.freedesktop.portal.Secret.RetrieveSecret@$path" \
+          --call="$portal=org.freedesktop.DBus.Properties.Get@$path" \
+          --call="$portal=org.freedesktop.DBus.Properties.GetAll@$path" \
+          --broadcast="$portal=org.freedesktop.portal.Settings.SettingChanged@$path" \
+          --broadcast="$portal=org.freedesktop.portal.Request.Response@$path/request/*" \
           2>"$proxy_dir/log" &
         proxy_pid=$!
         for _ in $(${pkgs.coreutils}/bin/seq 1 50); do
@@ -340,12 +379,15 @@ let
           ${pkgs.coreutils}/bin/sleep 0.1
         done
         if [ -S "$proxy_dir/bus" ]; then
+          exec {info_fd}>"$instance_dir/bwrapinfo.json"
           args+=(
             --bind "$proxy_dir/bus" "$runtime_dir/bus"
             --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$runtime_dir/bus"
+            --ro-bind "$flatpak_info" /.flatpak-info
+            --info-fd "$info_fd"
           )
         else
-          echo "sandbox: D-Bus proxy did not start, the system theme will not be available:" >&2
+          echo "sandbox: D-Bus proxy did not start, the system theme and secrets will not be available:" >&2
           ${pkgs.coreutils}/bin/cat "$proxy_dir/log" >&2
         fi
       fi
