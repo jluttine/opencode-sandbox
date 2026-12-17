@@ -29,7 +29,7 @@ shell.nix                   the `sandbox` command
 | --- | --- |
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `$HOME` | read/write, backed by `.sandbox/home`. The host's real home directory is not visible |
-| `/dev/tty` | this session's pty, when the command is started from a terminal (see "Commit signing in the sandbox") |
+| `$XDG_RUNTIME_DIR/gnupg/S.gpg-agent` | a per-instance bind-mounted extra socket to the dedicated host-side GPG agent (see "Commit signing in the sandbox") |
 | `~/.emacs.d/themes/noctalia-theme.el`, if it exists | read-only, the host's file, so theme changes show up in the sandbox. If the host replaces the file instead of rewriting it, the sandbox keeps seeing the old one until it restarts |
 | `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), `/etc/fonts` and a few other `/etc` files (DNS, TLS, users) | read-only |
 | `shell.nix`, `.envrc`, `.sandbox` itself | not visible |
@@ -53,8 +53,9 @@ Other properties:
   at the terminfo database in the Nix store, for curses programs.
 - The project directory path exists inside the sandbox, but it is
   `.sandbox/projects` mounted there, so the sandbox sees the same absolute path
-  as the host without seeing anything else in it. Only this directory and
-  `$HOME` are writable.
+  as the host without seeing anything else in it. The only persistent writable
+  locations are this directory and `$HOME`; `/tmp` and the per-instance runtime
+  directory are temporary tmpfs mounts.
 - On the host, `.sandbox` is set to mode `000` every time `sandbox` starts, so
   you cannot wander into it by accident.
 - `$HOME` inside the sandbox is `.sandbox/home`, and it starts empty: none of
@@ -67,6 +68,14 @@ Other properties:
   particular, opencode's config can define MCP servers, plugins and commands,
   so start opencode only inside the sandbox, or it would run what the agent
   put there with your full rights.
+- The sandbox does not see the host's normal GPG home or agent. It gets only a
+  socket connection to a separate host-side agent whose keyring is
+  `~/.gnupg/sandbox`. That keyring should contain only keys intended for use
+  from this sandbox. The socket is mounted at `~/.gnupg/S.gpg-agent`; each
+  sandbox instance gets its own socket mountpoint in a private runtime tmpfs,
+  so concurrent instances do not interfere with one another. The agent socket
+  is available in headless sessions too; only GUI integration is conditional
+  on Wayland.
 - If the project directory is inside your home directory, which is the usual
   case, bwrap creates its path as empty directories inside `.sandbox/home`.
 
@@ -100,9 +109,11 @@ yadm clone https://github.com/you/sandbox-dotfiles.git
 ```
 
 The two can be combined: yadm for the dotfiles, home-manager for the packages.
-What to install is up to you, for example git, gnupg with a curses pinentry,
-ripgrep, croc, opencode, opencode-desktop, `emacs-pgtk`, Chromium, `man` and
-`less`. Fonts come from the host, see "GUI programs". Other notes:
+What to install is up to you, for example git, gnupg, ripgrep, croc, opencode,
+opencode-desktop, `emacs-pgtk`, Chromium, `man` and `less`. The sandbox does
+not need its own pinentry: signing requests go to the dedicated host-side GPG
+agent, which launches the host's configured pinentry. Fonts come from the
+host, see "GUI programs". Other notes:
 
 - The sandbox does not see your host's nixpkgs configuration. Allow unfree
   packages in the sandbox's own configuration (`nixpkgs.config.allowUnfree =
@@ -201,52 +212,69 @@ not to your host clone.
 
 ### Commit signing in the sandbox
 
-The sandbox has its own GnuPG home at `~/.gnupg`, which is
-`.sandbox/home/.gnupg`, so it never sees the host's secret keys. Create a
-separate signing key inside the sandbox, using the same name and email as in
-the git configuration there. The example takes them from the host's git
-configuration, so set the same values in the sandbox first (see the previous
-section):
+The sandbox uses its own GnuPG client home at `~/.gnupg` (that is,
+`.sandbox/home/.gnupg`), but it does **not** run its own `gpg-agent` and does
+not contain private keys. Instead, the host runs a dedicated agent with
+`GNUPGHOME=~/.gnupg/sandbox`. The sandbox gets only that agent's socket. The
+extra socket is used instead of the standard socket in order to block
+administrative commands. The host's normal GPG agent and other host keys are not
+exposed.
+
+On the host, the wrapper creates `~/.gnupg/sandbox` with mode `0700`. If
+`~/.gnupg/gpg.conf` or `~/.gnupg/gpg-agent.conf` exists and the corresponding
+file does not already exist in the dedicated GPG home, the wrapper creates a
+symlink to the host configuration. Existing dedicated configuration files and
+symlinks take precedence, so you can override either file independently.
+
+The dedicated agent is launched on the host when `sandbox` starts and is not
+killed when an individual sandbox exits: multiple sandbox instances can use it
+concurrently. Its extra socket is discovered with `gpgconf` and bind-mounted at
+`$XDG_RUNTIME_DIR/gnupg/S.gpg-agent` inside the sandbox (or `/tmp` in a headless
+session). That runtime directory is a private tmpfs in each Bubblewrap instance,
+so each instance has an independent mountpoint even though all instances connect
+to the same host agent.
+
+Create or import the signing key **on the host**, in the dedicated GPG home. For
+example, run this on the host:
 
 ```sh
-sandbox gpg --quick-generate-key \
-  "$(git config user.name) <$(git config user.email)>" ed25519 sign 0
+gpg --homedir "$HOME/.gnupg/sandbox" --full-generate-key
 ```
 
-Use a passphrase, or leave it empty for non-interactive signing. The public key
-can be exported from the sandbox and imported on the host (or added to GitHub)
-with:
+Use a passphrase. The host agent handles unlocking and keeps the private key
+material on the host. The sandbox can nevertheless ask the agent to use any
+key in this dedicated keyring, so do not put unrelated or especially sensitive
+keys in it: the sandbox can request signatures or decryption operations with
+those keys while it has access to the socket.
+
+The sandbox's GPG client needs the signing key's **public key** in its own
+public keyring. Export it on the host and pipe it into the sandbox:
 
 ```sh
-sandbox gpg --armor --export > /path/to/project/sandbox-signing-key.asc
+gpg --homedir "$HOME/.gnupg/sandbox" --armor --export KEY_ID |
+  sandbox gpg --import
 ```
 
-Then tell git inside the sandbox to sign with the key:
+Then configure Git inside the sandbox (use the key's fingerprint or key ID):
 
 ```sh
-sandbox git config --global user.signingkey <KEY ID>
+sandbox git config --global user.signingkey KEY_ID
 sandbox git config --global commit.gpgsign true
 ```
 
-Notes:
+The sandbox does not need `pinentry` installed. Pinentry is started by the
+host-side agent using the host's GPG agent configuration and graphical session
+(for example, `pinentry-qt` under Wayland). No host terminal is bound into the
+sandbox, and `GPG_TTY` is not set there. This is intentional: the sandbox may
+take over the terminal, so terminal-based pinentry such as `pinentry-curses`
+is not supported reliably by this arrangement. Use a graphical host pinentry
+when you need interactive passphrase entry.
 
-- The key can be read and used by the agent. With an empty passphrase it can
-  sign anything without you. With a passphrase, it can still sign while
-  `gpg-agent` has the passphrase cached.
-- `gpg-agent` has to be told to use the curses pinentry, because it looks for
-  pinentry in its own libexec directory and not in `PATH`. Set it in the
-  sandbox's home environment: `pinentry-program` in
-  `~/.gnupg/gpg-agent.conf` (`.sandbox/home/.gnupg`), or
-  `services.gpg-agent.pinentry.package = pkgs.pinentry-curses;` in
-  home-manager.
-- `--new-session` takes away the controlling terminal, which pinentry needs. So
-  when the command is started from a terminal, that session's pty is bound as
-  `/dev/tty` and `GPG_TTY=/dev/tty` is set. The sandbox already holds this pty
-  as its standard input and output, so this adds no new access to it. As far as
-  I understand, keystroke injection (`TIOCSTI`) is still not possible: the pty
-  belongs to your shell's session, and the sandbox is in a different one, so
-  the pty cannot become the controlling terminal of the sandbox. I haven't
-  verified that.
+The agent's passphrase cache is shared by all sandbox instances using this
+dedicated agent. Configure its cache policy in
+`~/.gnupg/sandbox/gpg-agent.conf`; by default this file may be a symlink to the
+host's `~/.gnupg/gpg-agent.conf`. The wrapper does not stop the agent during
+sandbox cleanup.
 
 ### Getting the work back
 
@@ -275,10 +303,11 @@ unsandboxed on the host. Fetch from the remote instead.
 ## GUI programs
 
 GUI programs such as Emacs and opencode-desktop work through Wayland. When a
-Wayland socket exists on the host, the sandbox also gets that socket, the GPU
+Wayland socket exists on the host, the sandbox gets that socket, the GPU
 devices (`/dev/dri`, `/sys`, `/run/opengl-driver`) and
 `XDG_SESSION_TYPE=wayland` so that Electron picks Wayland. Without a Wayland
-session (SSH, headless) none of this is added.
+session (SSH, headless) none of this GUI access is added. The private runtime
+tmpfs used for the GPG socket is set up independently of Wayland.
 
 - X11 is intentionally not supported: X11 clients can read the keystrokes and
   screen of every other window and type into host windows, which would defeat
@@ -501,6 +530,11 @@ loopback.
   hand with the same arguments plus `--log` to see which, and add a `--call`
   rule for it in `shell.nix`. Chromium reports blocked calls as
   `org.freedesktop.DBus.Error.AccessDenied`.
+- `gpg: skipped "...@...": No secret key`: The host-side GPG private key isn't
+  found. Could be that the bound socket path on sandbox side doesn't match what
+  the GPG Agent is using. Run `gpgconf --list-dirs agent-socket` to see the
+  expected path inside the sandbox. You can fix that path by writing an assuan
+  redirect file at `~/.gnupg/S.gpg-agent`.
 - **`refusing to start: could not query the Nix daemon`, or the daemon does not
   report you as an untrusted user**: run `nix store info --store daemon`
   yourself. If it says `Trusted: 1`, remove your user and groups from

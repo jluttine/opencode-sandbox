@@ -97,6 +97,9 @@ let
 
       project_dir="${toString ./.}"
       sandbox_dir="$project_dir/.sandbox"
+      # Use the session runtime directory when available. In headless
+      # sessions, /tmp is already a private tmpfs inside the sandbox.
+      runtime_dir="''${XDG_RUNTIME_DIR:-/tmp}"
 
       # Create what is needed (this needs the directory to be accessible for a
       # moment), then lock it so that it cannot be entered by accident.
@@ -104,7 +107,8 @@ let
       ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
       ${pkgs.coreutils}/bin/mkdir -p \
         "$sandbox_dir/projects" \
-        "$sandbox_dir/home"
+        "$sandbox_dir/home/.gnupg"
+      ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/home/.gnupg"
       ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
 
       # Nix inside the sandbox talks to the host's Nix daemon through its
@@ -172,9 +176,37 @@ let
         fi
       fi
 
+      # Run a dedicated GPG agent on the host. Its homedir contains only
+      # keys intended for this sandbox; the sandbox receives only the agent
+      # socket, never the homedir itself. The ordinary host agent and its
+      # sockets are not exposed.
+      host_gnupghome_own="''${GNUPGHOME:-$HOME/.gnupg}"
+      host_gnupghome_sandbox="$host_gnupghome_own/sandbox"
+      ${pkgs.coreutils}/bin/mkdir -p "$host_gnupghome_sandbox"
+      ${pkgs.coreutils}/bin/chmod 700 "$host_gnupghome_sandbox"
+      # Reuse the host's GPG configuration for the dedicated keyring when no
+      # dedicated configuration exists. Existing dedicated files (including
+      # symlinks) always take precedence.
+      for config in gpg.conf gpg-agent.conf; do
+        if [ -f "$host_gnupghome_own/$config" ] &&
+           [ ! -e "$host_gnupghome_sandbox/$config" ] &&
+           [ ! -L "$host_gnupghome_sandbox/$config" ]; then
+          ${pkgs.coreutils}/bin/ln -s "$host_gnupghome_own/$config" "$host_gnupghome_sandbox/$config"
+        fi
+      done
+      # Pinentry runs on the host and uses the host's graphical session. Do
+      # not tie the agent to the sandbox's terminal: the sandbox may take over
+      # that terminal, and graphical pinentry does not need GPG_TTY.
+      ${pkgs.gnupg}/bin/gpgconf --homedir "$host_gnupghome_sandbox" --launch gpg-agent
+      gpg_agent_socket="$(${pkgs.gnupg}/bin/gpgconf --homedir "$host_gnupghome_sandbox" --list-dirs agent-extra-socket)"
+      if [ ! -S "$gpg_agent_socket" ]; then
+        echo "sandbox: dedicated GPG agent socket was not created: $gpg_agent_socket" >&2
+        exit 1
+      fi
       args=(
         --clearenv
         --setenv HOME "$HOME"
+        --setenv GNUPGHOME "$HOME/.gnupg"
         --setenv USER "''${USER:-user}"
         --setenv XDG_DATA_DIRS "$HOME/.nix-profile/share/"
         # The pinned tools come first. The two profile directories are the
@@ -241,20 +273,27 @@ let
         --ro-bind "${toString pkgs.path}" "${toString pkgs.path}"
       )
 
+      # Give every sandbox instance its own runtime directory. If XDG_RUNTIME_DIR
+      # is /tmp (the headless fallback), /tmp is already a private tmpfs above.
+      # Otherwise, replace the host runtime directory with a private tmpfs and
+      # selectively bind the sockets that the sandbox is allowed to use.
+      if [ "$runtime_dir" != /tmp ]; then
+        args+=(--perms 0700 --tmpfs "$runtime_dir")
+      fi
+      # The dedicated host agent's standard socket is mounted at the
+      # per-instance runtime path below. If this path doesn't match what the
+      # gpg-agent inside the sandbox is using by default, you can create an
+      # assuan redirect file at `~/.gnupg/S.gpg-agent`.
+      args+=(
+        --bind "$gpg_agent_socket" "$runtime_dir/gnupg/S.gpg-agent"
+      )
+
       # A new session stops the sandbox from injecting keystrokes into the host
       # terminal (TIOCSTI), but it also removes Ctrl-C and job control from an
       # interactive shell. Only use it when the kernel still allows TIOCSTI.
       tiocsti="$(${pkgs.coreutils}/bin/cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null || echo 1)"
       if [ "$tiocsti" != 0 ]; then
         args+=(--new-session)
-      fi
-
-      # Pinentry must be able to open the sandbox's terminal even though
-      # --new-session detaches the controlling terminal. Bind only this
-      # session's pty, not all of /dev/pts.
-      gpg_tty="$(${pkgs.coreutils}/bin/tty 2>/dev/null || true)"
-      if [ -n "$gpg_tty" ] && [ -c "$gpg_tty" ]; then
-        args+=(--dev-bind "$gpg_tty" /dev/tty)
       fi
 
       # The only other writable location is the project directory, which is
@@ -273,11 +312,6 @@ let
           args+=(--setenv "$v" "''${!v}")
         fi
       done
-
-      # The sandbox's /dev/tty is bound to this session's pty above.
-      if [ -n "$gpg_tty" ]; then
-        args+=(--setenv GPG_TTY /dev/tty)
-      fi
 
       # Stop the D-Bus proxy (see the GUI block below) and remove its
       # directories when the sandbox ends.
@@ -300,11 +334,9 @@ let
       # GUI support (after --clearenv, so that the variables survive). Wayland
       # clients are handled separately by the compositor, so the sandbox only
       # gets its own windows.
-      runtime_dir="''${XDG_RUNTIME_DIR:-}"
-      if [ -n "$runtime_dir" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
+      if [ -n "''${XDG_RUNTIME_DIR:-}" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
           && [ -S "$runtime_dir/$WAYLAND_DISPLAY" ]; then
         args+=(
-          --perms 0700 --tmpfs "$runtime_dir"
           --bind "$runtime_dir/$WAYLAND_DISPLAY" "$runtime_dir/$WAYLAND_DISPLAY"
           --setenv XDG_RUNTIME_DIR "$runtime_dir"
           --setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY"
