@@ -50,7 +50,7 @@ let
   # Flatpak. The Secret portal has one key per app ID, and programs in the
   # sandbox use it to encrypt their keyring in .sandbox/home/.local/share/
   # keyrings. Changing the ID makes existing keyrings unreadable.
-  appId = "bwrap.sandbox.${ builtins.baseNameOf ./. }";
+  appId = "bwrap.sandbox.${ baseNameOf ./. }";
 
   # Test derivations that `sandbox` builds through the Nix daemon to check that
   # the daemon's build sandbox is on (see the checks in the script). Their
