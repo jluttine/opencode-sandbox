@@ -1,4 +1,49 @@
-{ pkgs ? import <nixpkgs> { } }:
+{
+  pkgs ? import <nixpkgs> {
+    overlays = [
+      (final: prev: {
+        ssh-agent-filter = prev.stdenv.mkDerivation rec {
+          pname = "ssh-agent-filter";
+          version = "0.5.3";
+
+          src = final.fetchurl {
+            url = "https://git.tiwe.de/ssh-agent-filter.git/snapshot/ssh-agent-filter-${version}.tar.gz";
+            hash = "sha256-hdXU8NFjvr9LTmsDIC3WBagyILQk8xb5iooiwa2vX6Y=";
+          };
+
+          nativeBuildInputs = with final; [ pandoc help2man ];
+          buildInputs = with final; [ boost nettle ];
+
+          makeFlags = [ "ssh-agent-filter" "all" ];
+
+          installPhase = ''
+            runHook preInstall
+
+            install -Dm755 ssh-agent-filter "$out/bin/ssh-agent-filter"
+            install -Dm755 afssh "$out/bin/afssh"
+            install -Dm755 ssh-askpass-noinput "$out/bin/ssh-askpass-noinput"
+
+            install -Dm644 ssh-agent-filter.1 "$out/share/man/man1/ssh-agent-filter.1"
+            install -Dm644 afssh.1 "$out/share/man/man1/afssh.1"
+            install -Dm644 ssh-askpass-noinput.1 "$out/share/man/man1/ssh-askpass-noinput.1"
+            install -Dm644 ssh-agent-filter.bash-completion \
+              "$out/share/bash-completion/completions/ssh-agent-filter"
+
+            runHook postInstall
+          '';
+
+          meta = {
+            description = "Filtering proxy for ssh-agent meant to be forwarded to untrusted servers";
+            homepage = "https://git.tiwe.de/ssh-agent-filter.git";
+            license = final.lib.licenses.gpl3Plus;
+            mainProgram = "ssh-agent-filter";
+            platforms = final.lib.platforms.unix;
+          };
+        };
+      })
+    ];
+  }
+}:
 
 let
   # App ID that the sandbox presents to the host's portals, as if it were a
@@ -89,6 +134,16 @@ let
       # To inspect the contents on the host, run `chmod 700 .sandbox`, do the
       # work, and start `sandbox` again: it locks the directory again.
       #
+      # SSH keys: the sandbox can use the keys that have a key file in
+      # ~/.ssh/sandbox/ (a private key file, a .pub file, or a symlink to one),
+      # through the host's own SSH agent ($SSH_AUTH_SOCK). The sandbox gets the
+      # socket of an ssh-agent-filter in front of that agent: it can list and
+      # use those keys and nothing else (no adding or removing keys, no other
+      # keys). The keys must be loaded in the host's agent before `sandbox` is
+      # started, which then warns about the ones that are not. Keys with a
+      # destination constraint (ssh-add -h) cannot be used through the filter,
+      # but -t (lifetime) and -c (confirmation on every use) work.
+      #
       # GUI programs work through Wayland only (no X11: X11 clients can read
       # the keystrokes and screen of every other window and type into host
       # windows, which would defeat the sandbox). Display and GPU access are
@@ -102,14 +157,20 @@ let
       runtime_dir="''${XDG_RUNTIME_DIR:-/tmp}"
 
       # Create what is needed (this needs the directory to be accessible for a
-      # moment), then lock it so that it cannot be entered by accident.
-      ${pkgs.coreutils}/bin/mkdir -p "$sandbox_dir"
-      ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
-      ${pkgs.coreutils}/bin/mkdir -p \
-        "$sandbox_dir/projects" \
-        "$sandbox_dir/home/.gnupg"
-      ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir/home/.gnupg"
-      ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
+      # moment), then lock it so that it cannot be entered by accident. Only
+      # one instance at a time may do this: otherwise one of them locks the
+      # directory while another is still creating things in it. The lock is
+      # on the project directory itself, so that no lock file is needed (a
+      # file in .sandbox could not be opened while it is locked).
+      (
+        ${pkgs.util-linux}/bin/flock 9
+        ${pkgs.coreutils}/bin/mkdir -p "$sandbox_dir"
+        ${pkgs.coreutils}/bin/chmod 700 "$sandbox_dir"
+        ${pkgs.coreutils}/bin/mkdir -p \
+          "$sandbox_dir/projects" \
+          "$sandbox_dir/home"
+        ${pkgs.coreutils}/bin/chmod 000 "$sandbox_dir"
+      ) 9<"$project_dir"
 
       # Nix inside the sandbox talks to the host's Nix daemon through its
       # socket, which is reachable because /nix is bound. The daemon identifies
@@ -313,12 +374,20 @@ let
         fi
       done
 
-      # Stop the D-Bus proxy (see the GUI block below) and remove its
-      # directories when the sandbox ends.
+      # Stop the SSH agent filter and the D-Bus proxy (see below) and remove
+      # their directories when the sandbox ends.
+      ssh_proxy_pid=""
+      ssh_proxy_dir=""
       proxy_pid=""
       proxy_dir=""
       instance_dir=""
       cleanup() {
+        if [ -n "$ssh_proxy_pid" ]; then
+          kill "$ssh_proxy_pid" 2>/dev/null || true
+        fi
+        if [ -n "$ssh_proxy_dir" ]; then
+          ${pkgs.coreutils}/bin/rm -rf "$ssh_proxy_dir"
+        fi
         if [ -n "$proxy_pid" ]; then
           kill "$proxy_pid" 2>/dev/null || true
         fi
@@ -330,6 +399,85 @@ let
         fi
       }
       trap cleanup EXIT
+
+      # SSH keys (see the usage notes at the top). The filter identifies the
+      # keys that it allows by MD5 fingerprint, which ssh-keygen can compute
+      # from a key file without its passphrase. It reads the keys of the host's
+      # agent once, when it starts.
+      host_ssh_dir="$HOME/.ssh/sandbox"
+      declare -A ssh_key_files=()
+      for keyfile in "$host_ssh_dir"/*; do
+        [ -f "$keyfile" ] || continue
+        # Only key files, not anything else that ssh-keygen -l would accept
+        # (known_hosts and authorized_keys files list many keys).
+        first_line=""
+        IFS= read -r first_line <"$keyfile" || true
+        case "$first_line" in
+          "-----BEGIN "*"PRIVATE KEY-----"* | ssh-* | ecdsa-* | sk-*) ;;
+          *) continue ;;
+        esac
+        # -P "" so that it fails instead of asking for a passphrase
+        key_info="$(${pkgs.openssh}/bin/ssh-keygen -E md5 -P "" -l -f "$keyfile" 2>/dev/null </dev/null)" || continue
+        [ "$(${pkgs.coreutils}/bin/wc -l <<<"$key_info")" -eq 1 ] || continue
+        read -r _ fingerprint _ <<<"$key_info"
+        fingerprint="''${fingerprint#MD5:}"
+        fingerprint="''${fingerprint//:/}"
+        # Several files can have the same key (key.pub next to key): the first
+        # one is named in warnings.
+        if [ -z "''${ssh_key_files[$fingerprint]:-}" ]; then
+          ssh_key_files["$fingerprint"]="$keyfile"
+        fi
+      done
+
+      if [ "''${#ssh_key_files[@]}" -gt 0 ]; then
+        if [ -S "''${SSH_AUTH_SOCK:-}" ]; then
+          # The fingerprints of the keys that the host's agent has, to warn
+          # about key files whose key is not loaded.
+          agent_fingerprints=" "
+          while read -r _ fingerprint _; do
+            fingerprint="''${fingerprint#MD5:}"
+            agent_fingerprints+="''${fingerprint//:/} "
+          done < <(${pkgs.openssh}/bin/ssh-add -l -E md5 2>/dev/null || true)
+
+          ssh_filter_args=()
+          for fingerprint in "''${!ssh_key_files[@]}"; do
+            ssh_filter_args+=(--fingerprint "$fingerprint")
+            if [[ $agent_fingerprints != *" $fingerprint "* ]]; then
+              echo "sandbox: the key of ''${ssh_key_files[$fingerprint]} is not loaded in your SSH agent (ssh-add it first)" >&2
+            fi
+          done
+
+          # The filter forks and prints shell code that sets SSH_AUTH_SOCK and
+          # SSH_AGENT_PID, like ssh-agent. It creates its socket in the current
+          # directory, with the permissions that the umask allows. It uses the
+          # SSH_AUTH_SOCK of the host as the upstream agent.
+          ssh_proxy_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-ssh.XXXXXX")"
+          ssh_filter_out="$(
+            cd "$ssh_proxy_dir"
+            umask 077
+            ${pkgs.ssh-agent-filter}/bin/ssh-agent-filter "''${ssh_filter_args[@]}"
+          )"
+          ssh_filter_sock_re="SSH_AUTH_SOCK='([^']+)'"
+          ssh_filter_pid_re="SSH_AGENT_PID='([0-9]+)'"
+          if [[ $ssh_filter_out =~ $ssh_filter_pid_re ]]; then
+            ssh_proxy_pid="''${BASH_REMATCH[1]}"
+          fi
+          if [[ $ssh_filter_out =~ $ssh_filter_sock_re ]]; then
+            ssh_filter_sock="''${BASH_REMATCH[1]}"
+          fi
+          if [ -z "$ssh_proxy_pid" ] || [ ! -S "''${ssh_filter_sock:-}" ]; then
+            echo "sandbox: the SSH agent filter did not start properly: $ssh_filter_out" >&2
+            exit 1
+          fi
+          args+=(
+            --bind "$ssh_filter_sock" "$runtime_dir/ssh-agent.sock"
+            --setenv SSH_AUTH_SOCK "$runtime_dir/ssh-agent.sock"
+          )
+        else
+          echo "sandbox: there are SSH keys in $host_ssh_dir but no SSH agent (SSH_AUTH_SOCK), so the" >&2
+          echo "  sandbox has no SSH keys" >&2
+        fi
+      fi
 
       # GUI support (after --clearenv, so that the variables survive). Wayland
       # clients are handled separately by the compositor, so the sandbox only
