@@ -1,5 +1,5 @@
 ---
-name: Sandbox commit
+name: sandbox-commit
 description: Review, commit and push changes in this sandbox repository, with the required identity, signing and trailer rules. Use before any git commit or git push in this project.
 ---
 

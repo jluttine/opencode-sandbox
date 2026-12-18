@@ -1,5 +1,5 @@
 ---
-name: Sandbox test
+name: sandbox-test
 description: Build shell.nix and run commands inside the built sandbox to test a change, including writable paths and host-side inspection of .sandbox. Use after any change to shell.nix or the sandbox README.
 ---
 

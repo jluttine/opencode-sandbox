@@ -1,5 +1,5 @@
 ---
-name: Sandbox writable directory
+name: sandbox-writable-directory
 description: Make a host path writable inside the sandbox through a directory under .sandbox, or keep it read-only. Use when a program fails with a read-only file system error, or when its config, cache or state must persist separately for the sandbox.
 ---
 

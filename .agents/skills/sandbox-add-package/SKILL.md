@@ -1,5 +1,5 @@
 ---
-name: Sandbox add package
+name: sandbox-add-package
 description: Add a Nix package to the sandbox PATH (sandboxTools in shell.nix) and document it in the README. Use when a program must be available inside the sandbox.
 ---
 
