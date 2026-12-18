@@ -355,14 +355,19 @@ except the portal and forwards only these calls:
 - `org.freedesktop.portal.Settings.Read` and `ReadAll`, and the
   `SettingChanged` signal (so a change of theme is noticed while the program
   runs)
-- `org.freedesktop.DBus.Properties.Get` on the portal's object, which Chromium
-  uses to check the portal's version before reading the settings
+- `org.freedesktop.DBus.Properties.Get` and `GetAll` on the portal's object,
+  which clients use to check the portal's version
+- `org.freedesktop.portal.Secret.RetrieveSecret`, plus the matching
+  `Request.Response` signal. This provides the Secret portal's app-scoped
+  secret for this sandbox's app ID. It is needed to unlock applications'
+  sandbox-specific keyrings in `.sandbox/home`; it does not expose the host's
+  Secret Service (`org.freedesktop.secrets`) or its general keyring.
 
 The portal's other interfaces (file chooser, screenshots, opening URLs, ...)
-stay unreachable unless you add rules for them in `shell.nix`. What the sandbox
-can learn is limited to values the portal publishes, such as the color scheme,
-accent colour and font names, plus read-only properties such as interface
-versions.
+stay unreachable unless you add rules for them in `shell.nix`. For settings,
+the sandbox can learn values the portal publishes, such as the color scheme,
+accent colour and font names. The Secret portal is a deliberate additional
+capability, limited to this app ID's secret.
 
 Notes:
 
