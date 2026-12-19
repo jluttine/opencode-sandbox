@@ -47,7 +47,10 @@ Other properties:
   HTTP(S) proxy variables, including `NO_PROXY`). API keys and
   `OPENCODE_CONFIG` are not passed through; give opencode its credentials
   inside the sandbox (its login is kept in `.sandbox/home`). Edit
-  `passthroughVars` in `shell.nix` to change the list.
+  `passthroughVars` in `shell.nix` to change the list. Proxy URLs containing
+  credentials are passed unchanged too; sandboxed programs and the agent can
+  read and exfiltrate them over the open network. Do not pass credential-bearing
+  proxy URLs to untrusted sandbox workloads.
 - `shell.nix` only sets up what needs the host (the Nix daemon, D-Bus, the
   Wayland socket, GPU devices, `/etc` files). Programs are installed inside the
   sandbox, see "Setting up the sandbox's home environment".
