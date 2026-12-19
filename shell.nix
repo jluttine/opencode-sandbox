@@ -54,20 +54,20 @@ let
 
   # Test derivations that `sandbox` builds through the Nix daemon to check that
   # the daemon's build sandbox is on (see the checks in the script). Their
-  # names contain the current time, so an old result in the store is never
-  # reused. The builder needs store context to be visible inside the build
-  # sandbox, hence builtins.storePath.
+  # names include a fresh random ID supplied at each wrapper start, so old
+  # results are never reused. The builder needs store context to be visible
+  # inside the build sandbox, hence builtins.storePath.
   sandboxCheck = pkgs.writeText "sandbox-check.nix" ''
-    { bash }: derivation {
-      name = "sandbox-check-" + toString builtins.currentTime;
+    { bash, checkId }: derivation {
+      name = "sandbox-check-" + checkId;
       system = builtins.currentSystem;
       builder = (builtins.storePath bash) + "/bin/bash";
       args = [ "-c" "if [ -e /nix/var/nix/daemon-socket ]; then echo not-sandboxed >&2; exit 1; fi; echo ok > $out" ];
     }
   '';
   noChrootCheck = pkgs.writeText "sandbox-nochroot-check.nix" ''
-    { bash }: derivation {
-      name = "sandbox-nochroot-check-" + toString builtins.currentTime;
+    { bash, checkId }: derivation {
+      name = "sandbox-nochroot-check-" + checkId;
       system = builtins.currentSystem;
       builder = (builtins.storePath bash) + "/bin/bash";
       args = [ "-c" "echo ok > $out" ];
@@ -182,7 +182,7 @@ let
       # get, and only when the socket exists. The build sandbox is tested by
       # behaviour, not by reading config files (an untrusted client cannot
       # query the daemon's own settings): two small derivations are built
-      # through the daemon. Their names contain the current time, so a result
+      # through the daemon. Their names include a fresh random ID, so a result
       # left in the store by an earlier run is never reused.
       #   1. a build must not see the host filesystem (it fails if it can see
       #      the daemon socket, which means that the sandbox is off);
@@ -194,11 +194,14 @@ let
       # leaves a tiny store path for the garbage collector.
       if [ -S /nix/var/nix/daemon-socket/socket ]; then
         nix_cmd=(${pkgs.nix}/bin/nix --extra-experimental-features nix-command)
+        # Make each check derivation unique, even for rapid restarts.
+        check_id="$(${pkgs.coreutils}/bin/od -An -N16 -tx1 /dev/urandom | ${pkgs.coreutils}/bin/tr -d ' ')"
         # NIX_REMOTE=daemon makes sure that the builds really go through the
         # daemon
         nix_build=(
           ${pkgs.coreutils}/bin/env NIX_REMOTE=daemon
-          ${pkgs.nix}/bin/nix-build --no-out-link --argstr bash ${pkgs.bash}
+          ${pkgs.nix}/bin/nix-build --no-out-link
+          --argstr bash ${pkgs.bash} --argstr checkId "$check_id"
         )
 
         if ! store_info="$("''${nix_cmd[@]}" store info --store daemon 2>&1)"; then

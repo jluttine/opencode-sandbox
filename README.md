@@ -451,11 +451,12 @@ confirmed:
    daemon's `sandbox` setting is `relaxed` or `false`. `relaxed` lets any
    derivation opt out, and the agent can write one.
 
-The two test derivations have the current time in their names, so a result left
-in the store by an earlier run is never reused. Each start therefore builds two
-tiny derivations, which takes a moment and leaves two small store paths for the
-garbage collector. The checks are done by behaviour instead of reading
-`nix.conf`, because an untrusted client cannot query the daemon's own settings.
+The two test derivations have a fresh random ID in their names, so a result
+left in the store by an earlier run is never reused. Each start therefore
+builds two tiny derivations, which takes a moment and leaves two small store
+paths for the garbage collector. The checks are done by behaviour instead of
+reading `nix.conf`, because an untrusted client cannot query the daemon's own
+settings.
 They have been confirmed to work on the author's system, but the wording of
 Nix's refusal message can differ between Nix versions (see Troubleshooting). If
 there is no daemon socket (a single-user install), the checks are skipped, and
