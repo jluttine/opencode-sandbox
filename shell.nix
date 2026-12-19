@@ -270,6 +270,7 @@ let
         --setenv GNUPGHOME "$HOME/.gnupg"
         --setenv USER "''${USER:-user}"
         --setenv XDG_DATA_DIRS "$HOME/.nix-profile/share/"
+        --setenv TZDIR "''${TZDIR:-/etc/zoneinfo}"
         # The pinned tools come first. The two profile directories are the
         # sandbox's own (in .sandbox/home): where `nix profile install` and
         # `nix-env -i` run inside the sandbox put programs. The host's profiles
@@ -318,7 +319,7 @@ let
         --symlink ${pkgs.bash}/bin/sh /bin/sh
         --symlink ${pkgs.coreutils}/bin/env /usr/bin/env
 
-        # Name resolution, users, TLS and fonts
+        # Name resolution, users, TLS, fonts and localtime
         --ro-bind-try /etc/resolv.conf /etc/resolv.conf
         --ro-bind-try /etc/hosts /etc/hosts
         --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
@@ -327,6 +328,9 @@ let
         --ro-bind-try /etc/ssl /etc/ssl
         --ro-bind-try /etc/static/ssl /etc/static/ssl
         --ro-bind-try /etc/fonts /etc/fonts
+        --ro-bind-try /etc/localtime /etc/localtime
+        --ro-bind-try /etc/zoneinfo /etc/zoneinfo
+        --ro-bind-try /etc/static/zoneinfo /etc/static/zoneinfo
 
         # Nixpkgs
         # home-manager is looked up as <home-manager/...>
