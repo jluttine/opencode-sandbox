@@ -2,12 +2,10 @@
 
 A Nix shell that runs [opencode](https://opencode.ai) (and other programs,
 including GUI ones) inside a
-[bubblewrap](https://github.com/containers/bubblewrap) sandbox. The sandbox can
-only see and write a small set of directories.
-
-> Status: written without being run on a real system. Expect to fix small
-> things on
-> the first runs, and read the limitations below before relying on it.
+[bubblewrap](https://github.com/containers/bubblewrap) sandbox. Sandboxed
+programs have a private home and project workspace; the host filesystem is
+otherwise mostly hidden, and selected host services are exposed deliberately.
+Review the limitations below before relying on it.
 
 ## Directory layout
 
@@ -17,7 +15,7 @@ directory*):
 ```
 shell.nix                   the `sandbox` command
 .envrc                      optional, e.g. `use nix` for direnv
-.sandbox/                   mode 000 on the host; everything the sandbox can write
+.sandbox/                   mode 000 on the host; persistent sandbox data
   projects/                 one directory per project;
                             appears as the project directory inside the sandbox
   home/                     the sandbox's home directory, bound at $HOME
@@ -29,17 +27,24 @@ shell.nix                   the `sandbox` command
 | --- | --- |
 | the project directory | read/write, but it shows the contents of `.sandbox/projects`, not the real directory |
 | `$HOME` | read/write, backed by `.sandbox/home`. The host's real home directory is not visible |
-| `$XDG_RUNTIME_DIR/gnupg/S.gpg-agent` | a per-instance bind-mounted extra socket to the dedicated host-side GPG agent (see "Commit signing in the sandbox") |
-| `~/.emacs.d/themes/noctalia-theme.el`, if it exists | read-only, the host's file, so theme changes show up in the sandbox. If the host replaces the file instead of rewriting it, the sandbox keeps seeing the old one until it restarts |
-| `/nix` (including the Nix daemon's socket, see "Nix inside the sandbox"), `/etc/fonts` and a few other `/etc` files (DNS, TLS, users) | read-only |
-| `shell.nix`, `.envrc`, `.sandbox` itself | not visible |
+| Private runtime directory | Per-instance bind mount of the dedicated host-side GPG agent's extra socket (see "Commit signing in the sandbox") |
+| `~/.emacs.d/themes/noctalia-theme.el`, if it exists | The host's theme file, read-only |
+| `~/.config/zed/themes/noctalia.json`, if it exists | The host's Zed theme file, read-only |
+| `/nix` and selected `/etc` files | Read-only host files (DNS, TLS, fonts, users and timezone); the Nix daemon socket remains reachable when present (see "Nix inside the sandbox") |
+| `/proc`, `/dev`, `/tmp` | Private procfs, synthetic device directory and temporary filesystem |
+| `/lib64/ld-linux-x86-64.so.2` | Compatibility symlinks to programs in the Nix store; the loader path supports opencode's `opencode-pty` helper |
+| `shell.nix`, `.envrc`, `.sandbox` itself | Not visible |
+
+If the host replaces a bound theme file instead of rewriting it in place, the
+running sandbox keeps showing the old file until it restarts.
 
 Other properties:
 
 - All namespaces are unshared except the network, which opencode needs for LLM
   APIs.
-- The environment is cleared. Only a short allowlist is passed through
-  (terminal variables, locale and proxy variables). API keys and
+- The environment is cleared. Only terminal, locale and proxy variables are
+  passed through (`TERM`, `COLORTERM`, `LANG`, `LC_ALL`, `LOCALE_ARCHIVE`, and
+  HTTP(S) proxy variables, including `NO_PROXY`). API keys and
   `OPENCODE_CONFIG` are not passed through; give opencode its credentials
   inside the sandbox (its login is kept in `.sandbox/home`). Edit
   `passthroughVars` in `shell.nix` to change the list.
@@ -47,15 +52,17 @@ Other properties:
   Wayland socket, GPU devices, `/etc` files). Programs are installed inside the
   sandbox, see "Setting up the sandbox's home environment".
 - `PATH` contains `nix`, `bash` and `coreutils` (the packages in `sandboxTools`
-  in `shell.nix`) and the sandbox's own Nix profile (`~/.nix-profile/bin`, in
-  `.sandbox/home`). The host's profiles are not on it. There is no `man`,
-  `less`, `git` or any other tool until you install it. `TERMINFO_DIRS` points
-  at the terminfo database in the Nix store, for curses programs.
+  in `shell.nix`) and the sandbox's own Nix profiles:
+  `~/.local/state/nix/profiles/profile/bin` and `~/.nix-profile/bin`, both in
+  `.sandbox/home`. The host's profiles are not on it. Install other commands,
+  such as `man`, `less` and `git`, in the sandbox. `TERMINFO_DIRS` points at
+  the terminfo database in the Nix store, for curses programs.
 - The project directory path exists inside the sandbox, but it is
   `.sandbox/projects` mounted there, so the sandbox sees the same absolute path
-  as the host without seeing anything else in it. The only persistent writable
-  locations are this directory and `$HOME`; `/tmp` and the per-instance runtime
-  directory are temporary tmpfs mounts.
+  as the host without seeing anything else in it. Direct filesystem writes
+  persist in this directory and `$HOME`; `/tmp` and the per-instance runtime
+  directory are temporary tmpfs mounts. Nix can also ask the host daemon to add
+  store paths; see "Nix inside the sandbox".
 - On the host, `.sandbox` is set to mode `000` every time `sandbox` starts, so
   you cannot wander into it by accident.
 - `$HOME` inside the sandbox is `.sandbox/home`, and it starts empty: none of
@@ -70,21 +77,24 @@ Other properties:
   put there with your full rights.
 - The sandbox does not see the host's normal GPG home or agent. It gets only a
   socket connection to a separate host-side agent whose keyring is
-  `~/.gnupg/sandbox`. That keyring should contain only keys intended for use
-  from this sandbox. The socket is mounted at `~/.gnupg/S.gpg-agent`; each
-  sandbox instance gets its own socket mountpoint in a private runtime tmpfs,
-  so concurrent instances do not interfere with one another. The agent socket
-  is available in headless sessions too; only GUI integration is conditional
+  `~/.gnupg/sandbox` by default (or `$GNUPGHOME/sandbox` when the host sets
+  `GNUPGHOME`). That keyring should contain only keys intended for use from
+  this sandbox. The extra socket is bind-mounted in a private runtime tmpfs
+  for every instance; if GnuPG expects a different socket path, configure the
+  assuan redirect described under "Commit signing in the sandbox". The socket
+  mount is set up in headless sessions too; only GUI integration is conditional
   on Wayland.
 - If the project directory is inside your home directory, which is the usual
   case, bwrap creates its path as empty directories inside `.sandbox/home`.
 
 ## Setting up the sandbox's home environment
 
-The sandbox starts with only `nix`, `bash` and `coreutils`, and an empty home
-directory. The recommended way to set up its home environment is to do it inside
-the sandbox, declaratively, with [home-manager](https://github.com/nix-community/home-manager)
-and/or [yadm](https://yadm.io). Everything it writes stays in `.sandbox/home`.
+The sandbox starts with only `nix`, `bash` and `coreutils`, and an initially
+empty home directory. The recommended way to set up its home environment is to
+do it inside the sandbox, declaratively, with
+[home-manager](https://github.com/nix-community/home-manager) and/or
+[yadm](https://yadm.io). Its configuration and profile state stays in
+`.sandbox/home`.
 Use a configuration for the sandbox only: the agent can read all of it, so it
 must not contain secrets, and the sandbox must not get your host's dotfiles
 wholesale.
@@ -113,7 +123,7 @@ What to install is up to you, for example git, gnupg, ripgrep, croc, opencode,
 opencode-desktop, `emacs-pgtk`, Chromium, `man` and `less`. The sandbox does
 not need its own pinentry: signing requests go to the dedicated host-side GPG
 agent, which launches the host's configured pinentry. Fonts come from the
-host, see "GUI programs". Other notes:
+host; see "GUI programs". Other notes:
 
 - The sandbox does not see your host's nixpkgs configuration. Allow unfree
   packages in the sandbox's own configuration (`nixpkgs.config.allowUnfree =
@@ -192,8 +202,9 @@ filter, but lifetime (`-t`) and confirmation (`-c`) constraints work.
 The sandbox cannot write outside its own directories, so files that need to
 leave it have to go through a channel. One option is
 [croc](https://github.com/schollz/croc), which you can install in the
-sandbox's home environment. It sends files over the internet, so both sides need a network connection, and the
-transfer is encrypted with the code phrase. Its default relay is a public
+sandbox's home environment. It sends files over the internet, so both sides
+need a network connection, and the transfer is encrypted with the code phrase.
+Its default relay is a public
 server, which relays the encrypted data.
 
 Inside the sandbox, send a file. croc prints a code phrase:
@@ -212,7 +223,6 @@ croc
 Files go in the current directory on the host. To send files the other way, run
 `croc send` on the host and `croc` in the sandbox.
 
-LocalSend is not used because it is currently broken on NixOS.
 
 ### Working in the sandbox
 
@@ -231,30 +241,36 @@ not to your host clone.
 The sandbox uses its own GnuPG client home at `~/.gnupg` (that is,
 `.sandbox/home/.gnupg`), but it does **not** run its own `gpg-agent` and does
 not contain private keys. Instead, the host runs a dedicated agent with
-`GNUPGHOME=~/.gnupg/sandbox`. The sandbox gets only that agent's socket. The
+`GNUPGHOME=~/.gnupg/sandbox` by default (or `$GNUPGHOME/sandbox` if the host
+sets `GNUPGHOME`). The sandbox gets only that agent's socket. The
 extra socket is used instead of the standard socket in order to block
-administrative commands. The host's normal GPG agent and other host keys are not
-exposed.
+administrative commands. The host's normal GPG agent and other host keys are
+not exposed.
 
-On the host, the wrapper creates `~/.gnupg/sandbox` with mode `0700`. If
-`~/.gnupg/gpg.conf` or `~/.gnupg/gpg-agent.conf` exists and the corresponding
-file does not already exist in the dedicated GPG home, the wrapper creates a
-symlink to the host configuration. Existing dedicated configuration files and
-symlinks take precedence, so you can override either file independently.
+On the host, the wrapper creates `${GNUPGHOME:-$HOME/.gnupg}/sandbox` with
+mode `0700`. If the host's `gpg.conf` or `gpg-agent.conf` exists and the
+corresponding file does not already exist in the dedicated GPG home, the
+wrapper creates a symlink to the host configuration. Existing dedicated
+configuration files and symlinks take precedence, so you can override either
+file independently.
 
 The dedicated agent is launched on the host when `sandbox` starts and is not
 killed when an individual sandbox exits: multiple sandbox instances can use it
-concurrently. Its extra socket is discovered with `gpgconf` and bind-mounted at
-`$XDG_RUNTIME_DIR/gnupg/S.gpg-agent` inside the sandbox (or `/tmp` in a headless
-session). That runtime directory is a private tmpfs in each Bubblewrap instance,
-so each instance has an independent mountpoint even though all instances connect
-to the same host agent.
+concurrently. Its extra socket is discovered with `gpgconf` and bind-mounted
+at the host's `$XDG_RUNTIME_DIR/gnupg/S.gpg-agent`, or at
+`/tmp/gnupg/S.gpg-agent` if that variable is unset. The runtime directory is a
+private tmpfs in each Bubblewrap instance, so each
+instance has an independent mountpoint even though all instances connect to the
+same host agent. Outside a Wayland GUI session, the wrapper does not set
+`XDG_RUNTIME_DIR` inside the sandbox; if GnuPG expects a different socket path,
+create an assuan redirect file at `~/.gnupg/S.gpg-agent` inside the sandbox.
 
-Create or import the signing key **on the host**, in the dedicated GPG home. For
-example, run this on the host:
+Create or import the signing key **on the host**, in the dedicated GPG home.
+For example, run this on the host (the command also honors a custom
+`GNUPGHOME`):
 
 ```sh
-gpg --homedir "$HOME/.gnupg/sandbox" --full-generate-key
+gpg --homedir "${GNUPGHOME:-$HOME/.gnupg}/sandbox" --full-generate-key
 ```
 
 Use a passphrase. The host agent handles unlocking and keeps the private key
@@ -267,7 +283,7 @@ The sandbox's GPG client needs the signing key's **public key** in its own
 public keyring. Export it on the host and pipe it into the sandbox:
 
 ```sh
-gpg --homedir "$HOME/.gnupg/sandbox" --armor --export KEY_ID |
+gpg --homedir "${GNUPGHOME:-$HOME/.gnupg}/sandbox" --armor --export KEY_ID |
   sandbox gpg --import
 ```
 
@@ -288,9 +304,9 @@ when you need interactive passphrase entry.
 
 The agent's passphrase cache is shared by all sandbox instances using this
 dedicated agent. Configure its cache policy in
-`~/.gnupg/sandbox/gpg-agent.conf`; by default this file may be a symlink to the
-host's `~/.gnupg/gpg-agent.conf`. The wrapper does not stop the agent during
-sandbox cleanup.
+`${GNUPGHOME:-$HOME/.gnupg}/sandbox/gpg-agent.conf`; by default this file may
+be a symlink to the host's `gpg-agent.conf`. The wrapper does not stop the
+agent during sandbox cleanup.
 
 ### Getting the work back
 
@@ -318,12 +334,13 @@ unsandboxed on the host. Fetch from the remote instead.
 
 ## GUI programs
 
-GUI programs such as Emacs and opencode-desktop work through Wayland. When a
-Wayland socket exists on the host, the sandbox gets that socket, the GPU
-devices (`/dev/dri`, `/sys`, `/run/opengl-driver`) and
-`XDG_SESSION_TYPE=wayland` so that Electron picks Wayland. Without a Wayland
-session (SSH, headless) none of this GUI access is added. The private runtime
-tmpfs used for the GPG socket is set up independently of Wayland.
+GUI programs such as Emacs and opencode-desktop work through Wayland. When the
+host has `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY` and the corresponding socket, the
+sandbox gets that socket, `/dev/dri`, `/sys/dev/char`, `/sys/devices`,
+`/run/opengl-driver` and `XDG_SESSION_TYPE=wayland` so Electron picks Wayland.
+Without those host variables and socket (for example, over SSH or in a headless
+session), none of this GUI access is added. The private runtime tmpfs used for
+the GPG socket is set up independently of Wayland.
 
 - X11 is intentionally not supported: X11 clients can read the keystrokes and
   screen of every other window and type into host windows, which would defeat
@@ -334,8 +351,9 @@ tmpfs used for the GPG socket is set up independently of Wayland.
   does by default). Closing that gap would require a separate network
   namespace.
 - Programs must be Wayland-native. Install Emacs as `emacs-pgtk` for that
-  reason. Chromium runs as `sandbox chromium` once installed. It keeps its own sandbox, which
-  works inside the bubblewrap sandbox, so it does not need `--no-sandbox`. Its
+  reason. Chromium runs as `sandbox chromium` once installed. It keeps its
+  own sandbox, which works inside the bubblewrap sandbox, so it does not need
+  `--no-sandbox`. Its
   profile is in `$HOME`, so logins and history stay in `.sandbox/home`.
 - There is no audio, and no D-Bus session bus except the filtered one described
   under "System theme" below. Chromium-based programs print warnings about
@@ -347,7 +365,7 @@ tmpfs used for the GPG socket is set up independently of Wayland.
   with `fc-list` inside the sandbox, and add a read-only bind for the
   directory in `shell.nix` if fonts are missing.
 - None of your host configuration is available, including `~/.emacs.d` and
-  `~/.doom.d`, except the theme file listed in the table above. Set Emacs up
+  `~/.doom.d`, except the theme files listed in the table above. Set Emacs up
   through the sandbox's home environment, or copy what it needs into
   `.sandbox/home` (the agent can read it, so check it for tokens or
   credentials). Emacs then writes its caches, packages and state there, and
@@ -362,13 +380,13 @@ Desktop Portal (`org.freedesktop.appearance color-scheme`) over the D-Bus
 session bus. The real session bus must never be given to the sandbox, because
 it can be used to start processes through the desktop, which is an escape.
 
-Instead, when a Wayland session exists, `sandbox` starts `xdg-dbus-proxy` on
-the host. It listens on a socket in a temporary directory under
-`$XDG_RUNTIME_DIR`, which is bound into the sandbox as `$XDG_RUNTIME_DIR/bus`
-with `DBUS_SESSION_BUS_ADDRESS` pointing at it. The proxy hides every bus name
-except the portal and forwards only these calls:
+Instead, when Wayland GUI access is enabled, `sandbox` starts
+`xdg-dbus-proxy` on the host. It listens on a socket in a temporary directory
+under the host's runtime directory, which is bound into the sandbox as
+`$XDG_RUNTIME_DIR/bus` with `DBUS_SESSION_BUS_ADDRESS` pointing at it. The
+proxy hides every bus name except the portal and forwards only these calls:
 
-- `org.freedesktop.portal.Settings.Read` and `ReadAll`, and the
+- `org.freedesktop.portal.Settings.Read`, `ReadOne` and `ReadAll`, and the
   `SettingChanged` signal (so a change of theme is noticed while the program
   runs)
 - `org.freedesktop.DBus.Properties.Get` and `GetAll` on the portal's object,
@@ -387,15 +405,15 @@ capability, limited to this app ID's secret.
 
 Notes:
 
-- The wrapper no longer `exec`s bwrap: it stays alive to stop the proxy and
-  delete its directory when the sandbox ends. If the proxy does not start
+- The wrapper does not `exec` bwrap: it stays alive to stop the proxy and
+  delete its directories when the sandbox ends. If the proxy does not start
   within about 5 seconds, it prints the proxy's log and starts the sandbox
-  without the theme.
+  without the portal theme and app-scoped Secret portal access.
 - Programs that read the theme from GSettings instead of the portal, such as
   GTK 3 programs like `emacs-pgtk`, do not follow it. `GSETTINGS_BACKEND` is
   `memory`.
-- This has not been tested on a real system, and the proxy rule syntax in
-  particular may need adjusting.
+- The portal integration and proxy rules may need adjustment for a particular
+  desktop environment.
 
 ## Nix inside the sandbox
 
