@@ -171,6 +171,22 @@ one repository, not your account password. The agent can read this file, so a
 token there can be used by the agent too. Delete the file to forget the
 logins.
 
+### SSH access from the sandbox
+
+The sandbox can use selected keys from the host's SSH agent, but does not get
+access to the private-key files or to the agent's other keys. Put symlinks to
+the selected public keys in `~/.ssh/sandbox/`:
+
+```sh
+mkdir -p ~/.ssh/sandbox
+ln -s ../id_ed25519.pub ~/.ssh/sandbox/work
+```
+
+Only valid public-key files are used; other entries are ignored. Load the
+corresponding private keys into the host's agent before starting `sandbox`.
+Keys with a destination constraint (`ssh-add -h`) cannot be used through the
+filter, but lifetime (`-t`) and confirmation (`-c`) constraints work.
+
 ### Moving files between the host and the sandbox
 
 The sandbox cannot write outside its own directories, so files that need to

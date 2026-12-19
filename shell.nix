@@ -134,15 +134,15 @@ let
       # To inspect the contents on the host, run `chmod 700 .sandbox`, do the
       # work, and start `sandbox` again: it locks the directory again.
       #
-      # SSH keys: the sandbox can use the keys that have a key file in
-      # ~/.ssh/sandbox/ (a private key file, a .pub file, or a symlink to one),
-      # through the host's own SSH agent ($SSH_AUTH_SOCK). The sandbox gets the
-      # socket of an ssh-agent-filter in front of that agent: it can list and
-      # use those keys and nothing else (no adding or removing keys, no other
-      # keys). The keys must be loaded in the host's agent before `sandbox` is
-      # started, which then warns about the ones that are not. Keys with a
-      # destination constraint (ssh-add -h) cannot be used through the filter,
-      # but -t (lifetime) and -c (confirmation on every use) work.
+      # SSH keys: the sandbox can use keys selected by public-key files in
+      # ~/.ssh/sandbox/ (usually symlinks to files in ~/.ssh), through the
+      # host's own SSH agent ($SSH_AUTH_SOCK). The sandbox gets the socket of
+      # an ssh-agent-filter in front of that agent: it can list and use those
+      # keys and nothing else (no adding or removing keys, no other keys). The
+      # selected keys must be loaded in the host's agent before `sandbox` is
+      # started. Keys with a destination constraint (ssh-add -h) cannot be
+      # used through the filter, but -t (lifetime) and -c (confirmation on every
+      # use) work.
       #
       # GUI programs work through Wayland only (no X11: X11 clients can read
       # the keystrokes and screen of every other window and type into host
@@ -407,51 +407,32 @@ let
       }
       trap cleanup EXIT
 
-      # SSH keys (see the usage notes at the top). The filter identifies the
-      # keys that it allows by MD5 fingerprint, which ssh-keygen can compute
-      # from a key file without its passphrase. It reads the keys of the host's
-      # agent once, when it starts.
+      # SSH keys (see the usage notes at the top). Each public-key file in
+      # ~/.ssh/sandbox/ adds its MD5 fingerprint to the filter's allowlist.
+      # The filter reads the keys of the host's agent once, when it starts.
       host_ssh_dir="$HOME/.ssh/sandbox"
-      declare -A ssh_key_files=()
+      declare -A ssh_fingerprints=()
       for keyfile in "$host_ssh_dir"/*; do
         [ -f "$keyfile" ] || continue
-        # Only key files, not anything else that ssh-keygen -l would accept
-        # (known_hosts and authorized_keys files list many keys).
         first_line=""
         IFS= read -r first_line <"$keyfile" || true
         case "$first_line" in
-          "-----BEGIN "*"PRIVATE KEY-----"* | ssh-* | ecdsa-* | sk-*) ;;
+          ssh-* | ecdsa-* | sk-*) ;;
           *) continue ;;
         esac
-        # -P "" so that it fails instead of asking for a passphrase
-        key_info="$(${pkgs.openssh}/bin/ssh-keygen -E md5 -P "" -l -f "$keyfile" 2>/dev/null </dev/null)" || continue
+        key_info="$(${pkgs.openssh}/bin/ssh-keygen -E md5 -l -f "$keyfile" 2>/dev/null </dev/null)" || continue
         [ "$(${pkgs.coreutils}/bin/wc -l <<<"$key_info")" -eq 1 ] || continue
         read -r _ fingerprint _ <<<"$key_info"
         fingerprint="''${fingerprint#MD5:}"
         fingerprint="''${fingerprint//:/}"
-        # Several files can have the same key (key.pub next to key): the first
-        # one is named in warnings.
-        if [ -z "''${ssh_key_files[$fingerprint]:-}" ]; then
-          ssh_key_files["$fingerprint"]="$keyfile"
-        fi
+        ssh_fingerprints["$fingerprint"]=1
       done
 
-      if [ "''${#ssh_key_files[@]}" -gt 0 ]; then
+      if [ "''${#ssh_fingerprints[@]}" -gt 0 ]; then
         if [ -S "''${SSH_AUTH_SOCK:-}" ]; then
-          # The fingerprints of the keys that the host's agent has, to warn
-          # about key files whose key is not loaded.
-          agent_fingerprints=" "
-          while read -r _ fingerprint _; do
-            fingerprint="''${fingerprint#MD5:}"
-            agent_fingerprints+="''${fingerprint//:/} "
-          done < <(${pkgs.openssh}/bin/ssh-add -l -E md5 2>/dev/null || true)
-
           ssh_filter_args=()
-          for fingerprint in "''${!ssh_key_files[@]}"; do
+          for fingerprint in "''${!ssh_fingerprints[@]}"; do
             ssh_filter_args+=(--fingerprint "$fingerprint")
-            if [[ $agent_fingerprints != *" $fingerprint "* ]]; then
-              echo "sandbox: the key of ''${ssh_key_files[$fingerprint]} is not loaded in your SSH agent (ssh-add it first)" >&2
-            fi
           done
 
           # The filter forks and prints shell code that sets SSH_AUTH_SOCK and
