@@ -356,7 +356,7 @@ let
       # gpg-agent inside the sandbox is using by default, you can create an
       # assuan redirect file at `~/.gnupg/S.gpg-agent`.
       args+=(
-        --bind "$gpg_agent_socket" "$runtime_dir/gnupg/S.gpg-agent"
+        --ro-bind "$gpg_agent_socket" "$runtime_dir/gnupg/S.gpg-agent"
       )
 
       # A new session stops the sandbox from injecting keystrokes into the host
@@ -461,7 +461,7 @@ let
             exit 1
           fi
           args+=(
-            --bind "$ssh_filter_sock" "$runtime_dir/ssh-agent.sock"
+            --ro-bind "$ssh_filter_sock" "$runtime_dir/ssh-agent.sock"
             --setenv SSH_AUTH_SOCK "$runtime_dir/ssh-agent.sock"
           )
         else
@@ -492,7 +492,7 @@ let
 
       if [ -n "$wayland_socket" ] && [ -S "$wayland_socket" ]; then
         args+=(
-          --bind "$wayland_socket" "$wayland_socket_target"
+          --ro-bind "$wayland_socket" "$wayland_socket_target"
           --setenv XDG_RUNTIME_DIR "$runtime_dir"
           --setenv WAYLAND_DISPLAY "$wayland_display"
 
@@ -568,7 +568,7 @@ let
         if [ -S "$proxy_dir/bus" ]; then
           exec {info_fd}>"$instance_dir/bwrapinfo.json"
           args+=(
-            --bind "$proxy_dir/bus" "$runtime_dir/bus"
+            --ro-bind "$proxy_dir/bus" "$runtime_dir/bus"
             --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$runtime_dir/bus"
             --ro-bind "$flatpak_info" /.flatpak-info
             --info-fd "$info_fd"
