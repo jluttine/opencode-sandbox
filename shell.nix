@@ -473,12 +473,28 @@ let
       # GUI support (after --clearenv, so that the variables survive). Wayland
       # clients are handled separately by the compositor, so the sandbox only
       # gets its own windows.
-      if [ -n "''${XDG_RUNTIME_DIR:-}" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
-          && [ -S "$runtime_dir/$WAYLAND_DISPLAY" ]; then
+      wayland_socket=""
+      wayland_socket_target=""
+      wayland_display="''${WAYLAND_DISPLAY:-}"
+      if [ -n "''${XDG_RUNTIME_DIR:-}" ] && [ -n "$wayland_display" ]; then
+        case "$wayland_display" in
+          /*)
+            wayland_socket="$wayland_display"
+            wayland_socket_target="$runtime_dir/.sandbox-wayland.sock"
+            wayland_display=".sandbox-wayland.sock"
+            ;;
+          *)
+            wayland_socket="$runtime_dir/$wayland_display"
+            wayland_socket_target="$wayland_socket"
+            ;;
+        esac
+      fi
+
+      if [ -n "$wayland_socket" ] && [ -S "$wayland_socket" ]; then
         args+=(
-          --bind "$runtime_dir/$WAYLAND_DISPLAY" "$runtime_dir/$WAYLAND_DISPLAY"
+          --bind "$wayland_socket" "$wayland_socket_target"
           --setenv XDG_RUNTIME_DIR "$runtime_dir"
-          --setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY"
+          --setenv WAYLAND_DISPLAY "$wayland_display"
 
           # GPU access (needed by Electron/WebKit and for fast rendering)
           --dev-bind-try /dev/dri /dev/dri

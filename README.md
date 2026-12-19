@@ -341,6 +341,8 @@ GUI programs such as Emacs and opencode-desktop work through Wayland. When the
 host has `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY` and the corresponding socket, the
 sandbox gets that socket, `/dev/dri`, `/sys/dev/char`, `/sys/devices`,
 `/run/opengl-driver` and `XDG_SESSION_TYPE=wayland` so Electron picks Wayland.
+Relative `WAYLAND_DISPLAY` names are resolved under `XDG_RUNTIME_DIR`; absolute
+socket paths are mounted at a private socket path under it.
 Without those host variables and socket (for example, over SSH or in a headless
 session), none of this GUI access is added. The private runtime tmpfs used for
 the GPG socket is set up independently of Wayland.
