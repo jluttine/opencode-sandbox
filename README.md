@@ -556,6 +556,13 @@ loopback.
 
 - **`bwrap: Can't find source path ...`**: a bind source is missing. Run `chmod
   700 .sandbox` and check that the directories listed above exist.
+- **Nested sandbox fails to start with `Can't bind mount /etc/passwd on
+  /etc/passwd: ... No such file or directory`**: if the outer system replaced
+  `/etc/passwd` or `/etc/group` while the sandbox was active (for example, in a
+  system update), its existing mount can remain readable but no longer work as
+  a bind source. Restart the outer sandbox to refresh its mounts. If this needs
+  to work without restarting, copy these files into the new root with bwrap's
+  `--file` instead of bind-mounting them.
 - **`file 'home-manager/...' was not found in the Nix search path`**: the
   `home-manager` entry of `NIX_PATH` is missing or does not exist in your
   nixpkgs (`pkgs.home-manager.src` in `shell.nix`). Check `echo $NIX_PATH`
