@@ -270,6 +270,9 @@ let
         --setenv GNUPGHOME "$HOME/.gnupg"
         --setenv USER "''${USER:-user}"
         --setenv XDG_DATA_DIRS "$HOME/.nix-profile/share/"
+        --setenv XDG_CONFIG_HOME "''${XDG_CONFIG_HOME:-$HOME/.config}"
+        --setenv XDG_DATA_HOME "''${XDG_DATA_HOME:-$HOME/.local/share}"
+        --setenv XDG_CACHE_HOME "''${XDG_CACHE_HOME:-$HOME/.cache}"
         --setenv TZDIR "''${TZDIR:-/etc/zoneinfo}"
         # The pinned tools come first. The two profile directories are the
         # sandbox's own (in .sandbox/home): where `nix profile install` and
