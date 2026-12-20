@@ -624,7 +624,7 @@ let
         # Transfer cleanup to a background supervisor before this wrapper exits.
         trap - EXIT
         (
-          ${pkgs.util-linux}/bin/setsid ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" ${pkgs.xdg-utils}/bin/xdg-terminal >/dev/null 2>&1 &
+          ${pkgs.util-linux}/bin/setsid ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" ${pkgs.alacritty}/bin/alacritty >/dev/null 2>&1 &
           wait "$!" || true
           cleanup
         ) >/dev/null 2>&1 &
