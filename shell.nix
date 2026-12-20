@@ -346,6 +346,12 @@ let
         --ro-bind "${toString pkgs.path}" "${toString pkgs.path}"
       )
 
+      # Make the host shell path in /etc/passwd usable when it is executable.
+      host_shell="''${SHELL:-}"
+      if [[ "$host_shell" == /* && -f "$host_shell" && -x "$host_shell" ]]; then
+        args+=(--ro-bind-try "$host_shell" "$host_shell")
+      fi
+
       # Give every sandbox instance its own runtime directory. If XDG_RUNTIME_DIR
       # is /tmp (the headless fallback), /tmp is already a private tmpfs above.
       # Otherwise, replace the host runtime directory with a private tmpfs and
