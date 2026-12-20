@@ -506,7 +506,7 @@ let
 
         ${pkgs.way-secure}/bin/way-secure \
           --socket-path "$wayland_socket" \
-          --sandbox-engine bubblewrap \
+          --sandbox-engine org.freedesktop.bubblewrap \
           --app-id ${pkgs.lib.escapeShellArg appId} \
           --instance-id "$wayland_instance_id" \
           --ready-fd 3 3>"$wayland_ready_file" &
