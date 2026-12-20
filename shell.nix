@@ -499,8 +499,8 @@ let
       if [ -n "$wayland_host_socket" ] && [ -S "$wayland_host_socket" ]; then
         wayland_secure_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-wayland.XXXXXX")"
         wayland_socket="$wayland_secure_dir/socket"
-        wayland_socket_target="$runtime_dir/.sandbox-wayland.sock"
-        wayland_display=".sandbox-wayland.sock"
+        wayland_display="sandbox-wayland.sock"
+        wayland_socket_target="$runtime_dir/$wayland_display"
         wayland_ready_file="$wayland_secure_dir/ready"
         wayland_instance_id="''${wayland_secure_dir##*/}"
 
