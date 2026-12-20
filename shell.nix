@@ -527,12 +527,13 @@ let
         # The ready fd can arrive before the restricted socket accepts clients.
         # Probe it as a Wayland client before exposing it to the sandbox.
         wayland_probe_log="$wayland_secure_dir/probe.log"
+        wayland_probe_display="$wayland_instance_id/socket"
         wayland_probe_ready=false
         for _ in $(${pkgs.coreutils}/bin/seq 1 50); do
           if ${pkgs.coreutils}/bin/env \
               -u WAYLAND_DEBUG -u WAYLAND_SOCKET \
               XDG_RUNTIME_DIR="$runtime_dir" \
-              WAYLAND_DISPLAY="$wayland_socket" \
+              WAYLAND_DISPLAY="$wayland_probe_display" \
               ${pkgs.wayland-utils}/bin/wayland-info \
               >"$wayland_probe_log" 2>&1 &&
              ${pkgs.gnugrep}/bin/grep -q \
