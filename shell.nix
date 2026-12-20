@@ -116,7 +116,7 @@ let
   sandbox = pkgs.writeShellApplication {
     name = "sandbox";
     text = ''
-      # Usage: sandbox            interactive sandboxed bash
+      # Usage: sandbox            detached terminal in the sandbox
       #        sandbox CMD ARGS   run CMD inside the sandbox, e.g.
       #                           `sandbox nix-shell -p git` or, once it is
       #                           installed in the sandbox's home environment,
@@ -620,7 +620,15 @@ let
       fi
 
       if [ "$#" -eq 0 ]; then
-        set -- ${pkgs.bash}/bin/bash
+        # The detached sandbox needs the helper processes until it exits.
+        # Transfer cleanup to a background supervisor before this wrapper exits.
+        trap - EXIT
+        (
+          ${pkgs.util-linux}/bin/setsid ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" ${pkgs.xdg-utils}/bin/xdg-terminal >/dev/null 2>&1 &
+          wait "$!" || true
+          cleanup
+        ) >/dev/null 2>&1 &
+        exit 0
       fi
 
       # Not `exec`: the wrapper has to stay alive to stop the D-Bus proxy
@@ -633,6 +641,6 @@ pkgs.mkShell {
   name = "sandbox";
   packages = [ sandbox ];
   shellHook = ''
-    echo "Run 'sandbox' for a sandboxed shell, or 'sandbox CMD' to run a command in it."
+    echo "Run 'sandbox' to open a detached sandboxed terminal, or 'sandbox CMD' to run a command in it."
   '';
 }

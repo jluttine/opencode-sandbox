@@ -229,6 +229,11 @@ Files go in the current directory on the host. To send files the other way, run
 
 ### Working in the sandbox
 
+Running `sandbox` without a command opens a detached terminal in the sandbox.
+The terminal is independent of the parent shell; the wrapper keeps its sandbox
+helpers alive until the terminal exits. To run a command directly instead, use
+`sandbox CMD ARGS`.
+
 ```sh
 sandbox
 cd myproject
