@@ -344,9 +344,10 @@ from the compositor. The sandbox receives that context socket, not the host's
 ordinary Wayland socket. It also gets `/dev/dri`, `/sys/dev/char`,
 `/sys/devices`, `/run/opengl-driver` and `XDG_SESSION_TYPE=wayland` so Electron
 picks Wayland.
-The compositor must support `security_context_v1`; the launcher waits until
-the restricted socket accepts a client and exposes `wl_compositor`, and stops
-rather than exposing an unusable socket. Relative
+The compositor must support `security_context_v1`; the launcher waits for
+`way-secure` to confirm the compositor processed the context request, and stops
+rather than exposing the ordinary Wayland socket if context creation fails.
+Relative
 `WAYLAND_DISPLAY` names are resolved under `XDG_RUNTIME_DIR`; absolute socket
 paths are mounted at a private socket path under it. Without those host
 variables and socket (for example, over SSH or in a headless session), no GUI

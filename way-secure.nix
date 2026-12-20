@@ -16,6 +16,8 @@ rustPlatform.buildRustPackage rec {
 
   cargoHash = "sha256-AE+pqQaqQp9C55IL1NOAP7pSZ2Pkg46g1x5oup+IBHw=";
 
+  patches = [ ./way-secure-ready.patch ];
+
   postInstall = ''
     install -Dm644 "$src/way-secure.1" "$out/share/man/man1/way-secure.1"
   '';
