@@ -5,18 +5,17 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "way-secure";
-  version = "0.2.0";
+  version = "0.2.1";
 
   src = fetchFromSourcehut {
     owner = "~whynothugo";
     repo = "way-secure";
     rev = "v${version}";
-    hash = "sha256-ppbCl7NGa8nW6k4zRP3dubOr5LwCuECjbSExDstxQ5o=";
+    hash = "sha256-fUK5y4U/g3nGnGSPwHykAok0VfddY4Sp/QItd3u5Ers=";
   };
 
-  cargoHash = "sha256-AE+pqQaqQp9C55IL1NOAP7pSZ2Pkg46g1x5oup+IBHw=";
+  cargoHash = "sha256-QzPJPUQjwAtqJiCqQM8lmtdxQDOLTsZrIIpjkyKNDNI=";
 
-  patches = [ ./way-secure-ready.patch ];
 
   postInstall = ''
     install -Dm644 "$src/way-secure.1" "$out/share/man/man1/way-secure.1"
