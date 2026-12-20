@@ -584,8 +584,15 @@ let
 
         portal=org.freedesktop.portal.Desktop
         path=/org/freedesktop/portal/desktop
-        ${pkgs.bubblewrap}/bin/bwrap \
-          --die-with-parent \
+        proxy_bwrap_args=()
+        # In detached-terminal mode this launcher exits immediately; the
+        # terminal supervisor owns cleanup instead. Keep parent-death handling
+        # for command mode, where this wrapper remains alive until the command
+        # exits.
+        if [ "$#" -ne 0 ]; then
+          proxy_bwrap_args+=(--die-with-parent)
+        fi
+        ${pkgs.bubblewrap}/bin/bwrap "''${proxy_bwrap_args[@]}" \
           --ro-bind /nix /nix \
           --bind "$runtime_dir" "$runtime_dir" \
           --ro-bind "$flatpak_info" /.flatpak-info \
