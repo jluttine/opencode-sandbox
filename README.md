@@ -54,8 +54,8 @@ Other properties:
 - `shell.nix` only sets up what needs the host (the Nix daemon, D-Bus, the
   Wayland socket, GPU devices, `/etc` files). Programs are installed inside the
   sandbox, see "Setting up the sandbox's home environment".
-- `PATH` contains `nix`, `bash` and `coreutils` (the packages in `sandboxTools`
-  in `shell.nix`) and the sandbox's own Nix profiles:
+- `PATH` contains `nix`, `bash` and `coreutils` (the packages in
+  `sandboxTools` in `shell.nix`) and the sandbox's own Nix profiles:
   `~/.local/state/nix/profiles/profile/bin` and `~/.nix-profile/bin`, both in
   `.sandbox/home`. The host's profiles are not on it. Install other commands,
   such as `man`, `less` and `git`, in the sandbox. `TERMINFO_DIRS` points at
@@ -339,13 +339,18 @@ unsandboxed on the host. Fetch from the remote instead.
 
 GUI programs such as Emacs and opencode-desktop work through Wayland. When the
 host has `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY` and the corresponding socket, the
-sandbox gets that socket, `/dev/dri`, `/sys/dev/char`, `/sys/devices`,
-`/run/opengl-driver` and `XDG_SESSION_TYPE=wayland` so Electron picks Wayland.
-Relative `WAYLAND_DISPLAY` names are resolved under `XDG_RUNTIME_DIR`; absolute
-socket paths are mounted at a private socket path under it.
-Without those host variables and socket (for example, over SSH or in a headless
-session), none of this GUI access is added. The private runtime tmpfs used for
-the GPG socket is set up independently of Wayland.
+launcher uses `way-secure` to request a per-run `security_context_v1` context
+from the compositor. The sandbox receives that context socket, not the host's
+ordinary Wayland socket. It also gets `/dev/dri`, `/sys/dev/char`,
+`/sys/devices`, `/run/opengl-driver` and `XDG_SESSION_TYPE=wayland` so Electron
+picks Wayland.
+The compositor must support `security_context_v1`; if context creation fails,
+the launcher stops rather than exposing the unprotected socket. Relative
+`WAYLAND_DISPLAY` names are resolved under `XDG_RUNTIME_DIR`; absolute socket
+paths are mounted at a private socket path under it. Without those host
+variables and socket (for example, over SSH or in a headless session), no GUI
+access is added. The private runtime tmpfs used for the GPG socket is set up
+independently of Wayland.
 
 - X11 is intentionally not supported: X11 clients can read the keystrokes and
   screen of every other window and type into host windows, which would defeat

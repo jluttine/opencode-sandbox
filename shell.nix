@@ -40,6 +40,8 @@
             platforms = final.lib.platforms.unix;
           };
         };
+
+        way-secure = final.callPackage ./way-secure.nix { };
       })
     ];
   }
@@ -384,14 +386,23 @@ let
         fi
       done
 
-      # Stop the SSH agent filter and the D-Bus proxy (see below) and remove
-      # their directories when the sandbox ends.
+      # Stop helper processes and remove their directories when the sandbox
+      # ends.
       ssh_proxy_pid=""
       ssh_proxy_dir=""
       proxy_pid=""
       proxy_dir=""
+      wayland_secure_pid=""
+      wayland_secure_dir=""
       instance_dir=""
       cleanup() {
+        if [ -n "$wayland_secure_pid" ]; then
+          kill "$wayland_secure_pid" 2>/dev/null || true
+          wait "$wayland_secure_pid" 2>/dev/null || true
+        fi
+        if [ -n "$wayland_secure_dir" ]; then
+          ${pkgs.coreutils}/bin/rm -rf "$wayland_secure_dir"
+        fi
         if [ -n "$ssh_proxy_pid" ]; then
           kill "$ssh_proxy_pid" 2>/dev/null || true
         fi
@@ -472,25 +483,46 @@ let
 
       # GUI support (after --clearenv, so that the variables survive). Wayland
       # clients are handled separately by the compositor, so the sandbox only
-      # gets its own windows.
+      # gets its own windows. Never pass the host's ordinary Wayland socket in;
+      # way-secure creates a per-run security-context socket instead.
+      wayland_host_socket=""
       wayland_socket=""
       wayland_socket_target=""
       wayland_display="''${WAYLAND_DISPLAY:-}"
       if [ -n "''${XDG_RUNTIME_DIR:-}" ] && [ -n "$wayland_display" ]; then
         case "$wayland_display" in
-          /*)
-            wayland_socket="$wayland_display"
-            wayland_socket_target="$runtime_dir/.sandbox-wayland.sock"
-            wayland_display=".sandbox-wayland.sock"
-            ;;
-          *)
-            wayland_socket="$runtime_dir/$wayland_display"
-            wayland_socket_target="$wayland_socket"
-            ;;
+          /*) wayland_host_socket="$wayland_display" ;;
+          *) wayland_host_socket="$runtime_dir/$wayland_display" ;;
         esac
       fi
 
-      if [ -n "$wayland_socket" ] && [ -S "$wayland_socket" ]; then
+      if [ -n "$wayland_host_socket" ] && [ -S "$wayland_host_socket" ]; then
+        wayland_secure_dir="$(${pkgs.coreutils}/bin/mktemp -d "$runtime_dir/sandbox-wayland.XXXXXX")"
+        wayland_socket="$wayland_secure_dir/socket"
+        wayland_socket_target="$runtime_dir/.sandbox-wayland.sock"
+        wayland_display=".sandbox-wayland.sock"
+        wayland_ready_file="$wayland_secure_dir/ready"
+        wayland_instance_id="''${wayland_secure_dir##*/}"
+
+        ${pkgs.way-secure}/bin/way-secure \
+          --socket-path "$wayland_socket" \
+          --sandbox-engine bubblewrap \
+          --app-id ${pkgs.lib.escapeShellArg appId} \
+          --instance-id "$wayland_instance_id" \
+          --ready-fd 3 3>"$wayland_ready_file" &
+        wayland_secure_pid=$!
+
+        for _ in $(${pkgs.coreutils}/bin/seq 1 50); do
+          [ -s "$wayland_ready_file" ] && break
+          if ! kill -0 "$wayland_secure_pid" 2>/dev/null; then
+            break
+          fi
+          ${pkgs.coreutils}/bin/sleep 0.1
+        done
+        if [ ! -s "$wayland_ready_file" ]; then
+          echo "sandbox: way-secure failed to create a Wayland security context; refusing to expose Wayland" >&2
+          exit 1
+        fi
         args+=(
           --ro-bind "$wayland_socket" "$wayland_socket_target"
           --setenv XDG_RUNTIME_DIR "$runtime_dir"
