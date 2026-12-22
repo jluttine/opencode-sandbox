@@ -13,14 +13,14 @@ description: Review, commit and push changes in this sandbox repository, with th
 ## Commit
 
 ```sh
-git commit -S -m "Short summary" -m "Longer explanation." -m "Made with: <AI model name and version>"
+git commit -S -m "Short summary" -m "Longer explanation." --trailer "Assisted-by: <AI model name and version>"
 ```
 
 - Keep the author, committer and signing settings as configured. Do not use
   `git -c user.name=...`, `--author`, or `--no-gpg-sign`.
 - Do not add `Co-Authored-By` trailers.
-- The `Made with:` trailer goes after the body, separated by a blank line. Use
-  your own model name and version, for example `Claude Haiku 5.5`.
+- Use your own model name and version in the `Assisted-by` trailer, for example
+  `Claude Haiku 5.5`.
 
 ## Push
 

@@ -1,9 +1,11 @@
 # Instructions for AI agents
 
+AI agent skills are found under `./.agents/skills/` directory.
+
 ## Commits and pushes
 
-Before any `git commit` or `git push`, load the `sandbox-commit` skill and
-follow it.
+For effectful git actions (e.g., `commit` and `push`), use the `sandbox-commit`
+skill.
 
 ## Sandbox
 
