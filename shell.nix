@@ -116,11 +116,10 @@ let
   sandbox = pkgs.writeShellApplication {
     name = "sandbox";
     text = ''
-      # Usage: sandbox            detached terminal in the sandbox
-      #        sandbox CMD ARGS   run CMD inside the sandbox, e.g.
-      #                           `sandbox nix-shell -p git` or, once it is
-      #                           installed in the sandbox's home environment,
-      #                           `sandbox opencode`
+      # Usage: sandbox                       detached Alacritty shell
+      #        sandbox CMD ARGS              launch CMD detached
+      #        sandbox --foreground [CMD...] run in the current terminal
+      #        sandbox --foreground          foreground Alacritty shell
       #
       # Everything the sandbox can write lives in ./.sandbox, which has mode
       # 000 on the host so that it cannot be entered by accident:
@@ -151,6 +150,21 @@ let
       # windows, which would defeat the sandbox). Display and GPU access are
       # added only when a Wayland socket exists on the host, so headless
       # sessions do not get them.
+
+      detached=true
+      if [ "''${1:-}" = --foreground ]; then
+        detached=false
+        shift
+      fi
+      if [ "''${1:-}" = -- ]; then
+        shift
+      fi
+
+      if [ "$#" -eq 0 ]; then
+        launch_command=(${pkgs.alacritty}/bin/alacritty)
+      else
+        launch_command=("$@")
+      fi
 
       project_dir="${toString ./.}"
       sandbox_dir="$project_dir/.sandbox"
@@ -585,11 +599,11 @@ let
         portal=org.freedesktop.portal.Desktop
         path=/org/freedesktop/portal/desktop
         proxy_bwrap_args=()
-        # In detached-terminal mode this launcher exits immediately; the
-        # terminal supervisor owns cleanup instead. Keep parent-death handling
-        # for command mode, where this wrapper remains alive until the command
+        # In detached mode this launcher exits immediately; the detached
+        # supervisor owns cleanup instead. Keep parent-death handling for
+        # foreground mode, where this wrapper stays alive until the command
         # exits.
-        if [ "$#" -ne 0 ]; then
+        if [ "$detached" = false ]; then
           proxy_bwrap_args+=(--die-with-parent)
         fi
         ${pkgs.bubblewrap}/bin/bwrap "''${proxy_bwrap_args[@]}" \
@@ -626,12 +640,12 @@ let
         fi
       fi
 
-      if [ "$#" -eq 0 ]; then
+      if [ "$detached" = true ]; then
         # The detached sandbox needs the helper processes until it exits.
         # Transfer cleanup to a background supervisor before this wrapper exits.
         trap - EXIT
         (
-          ${pkgs.util-linux}/bin/setsid ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" ${pkgs.alacritty}/bin/alacritty >/dev/null 2>&1 &
+          ${pkgs.util-linux}/bin/setsid ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "''${launch_command[@]}" >/dev/null 2>&1 &
           wait "$!" || true
           cleanup
         ) >/dev/null 2>&1 &
@@ -640,7 +654,7 @@ let
 
       # Not `exec`: the wrapper has to stay alive to stop the D-Bus proxy
       # afterwards.
-      ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "$@"
+      ${pkgs.bubblewrap}/bin/bwrap "''${args[@]}" "''${launch_command[@]}"
     '';
   };
 in
@@ -648,6 +662,7 @@ pkgs.mkShell {
   name = "sandbox";
   packages = [ sandbox ];
   shellHook = ''
-    echo "Run 'sandbox' to open a detached sandboxed terminal, or 'sandbox CMD' to run a command in it."
+    echo "Run 'sandbox' for a detached terminal or 'sandbox CMD' for a detached command."
+    echo "Use 'sandbox --foreground CMD' to run in the current terminal."
   '';
 }

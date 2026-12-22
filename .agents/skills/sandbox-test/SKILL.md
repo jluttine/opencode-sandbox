@@ -6,12 +6,19 @@ description: Build shell.nix and run commands inside the built sandbox to test a
 ## Run commands inside the sandbox
 
 ```sh
-.agents/skills/sandbox-test/scripts/run-in-sandbox.sh bash -c 'command -v eca && eca --version'
+env -u WAYLAND_DISPLAY .agents/skills/sandbox-test/scripts/run-in-sandbox.sh --foreground bash -c 'command -v eca && eca --version'
 ```
 
+By default, run tests without Wayland access. This avoids making general tests
+depend on the host compositor or its security-context support. It does not
+validate the Wayland path; for tests that explicitly cover Wayland, omit
+`env -u WAYLAND_DISPLAY`. If the compositor cannot provide the required
+security context, report that limitation rather than bypassing the check.
+
 The script runs `nix-build shell.nix --no-out-link`, finds the `sandbox` script
-in the build's references, and runs the arguments inside it. Its output is the
-same as `sandbox` run by the user.
+in the build's references, and passes its arguments to it. Use `--foreground`
+for tests whose output or exit status needs to be observed; without it,
+commands launch detached by default.
 
 - `/tmp` and the `$HOME` tmpfs are empty each run. Keep a multi-step test in a
   single `bash -c '...'` call.

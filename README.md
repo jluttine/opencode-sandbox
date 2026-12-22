@@ -147,9 +147,14 @@ nix-shell
 
 It provides one command:
 
-- `sandbox` starts a sandboxed bash. `sandbox CMD ARGS...` runs a command in
-  the sandbox, for example `sandbox opencode` once opencode is installed in the
-  sandbox's home environment (see the previous section).
+- `sandbox` opens a detached Alacritty shell in the sandbox.
+- `sandbox CMD ARGS...` launches `CMD` directly in the sandbox, detached and
+  without Alacritty. For example, `sandbox zeditor` launches Zed once it is
+  installed in the sandbox's home environment (see the previous section).
+- `sandbox --foreground CMD ARGS...` runs a command directly in the current
+  terminal. Use it for commands such as
+  `sandbox --foreground cat somefile.txt`.
+- `sandbox --foreground` opens an Alacritty shell without detaching.
 
 ### Setting up a repository
 
